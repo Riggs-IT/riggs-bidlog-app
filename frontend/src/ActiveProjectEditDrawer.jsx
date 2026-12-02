@@ -1,11 +1,18 @@
+import {ActiveProjectEditorLayout,ActiveProjectHeaderControls,ActiveProjectFooter,ActiveProjectReferenceSections} from './ActiveProjectEditorSections.jsx';
+import {OFFICE_ROLES,officeDescriptor,coreOfficeDescriptor,contactDescriptor,gcContacts,GC_ROLES} from './activeProjectTeamModel.mjs';
 import ProjectBuildingRows from './ProjectBuildingRows.jsx';
 import ProjectContractType from './ProjectContractType.jsx';
 import ActiveProjectSection from './ActiveProjectSection.jsx';
-import ProjectSectionsToggle from './ProjectSectionsToggle.jsx';
-import UnnumberedProjectEditor,{Field as JisField} from './UnnumberedProjectEditor.jsx';
+import UnnumberedProjectEditor from './UnnumberedProjectEditor.jsx';
+import {Field as JisField} from './ProjectEditorField.jsx';
+import {atomicEnabled} from './numberedAtomicSave.mjs';
 import useNumberedProjectJis from './useNumberedProjectJis.js';
-import {SUPPLIERS,referenceValue} from './unnumberedProjectEditor.mjs';
-import {projectEditorSectionFields,beginProjectBuildings} from './projectEditorLayout.mjs';
+import {referenceValue} from './unnumberedProjectEditor.mjs';
+import {beginProjectBuildings} from './projectEditorLayout.mjs';
+import {saveProjectEditLanes} from './projectEditorSave.mjs';
+import {buildNumberedChanges,usesCoreDelta} from './numberedCore.mjs';
+import {validateMetricEdits} from './projectMetricsEditor.mjs';
+import {changedFields} from './activeProjectSave.js';
 import ProjectMetricsFields from './ProjectMetricsFields.jsx';
 import ProjectQuantitiesLayout from './ProjectQuantitiesLayout.jsx';
 import ProjectReferenceContactCard from './ProjectReferenceContactCard.jsx';
@@ -149,9 +156,9 @@ function money(value) {
 
 
 export default function ActiveProjectEditDrawer(props) {
-  const {jobListId, projectSummary, setupId, user, onClose, onSaved}=props;
+  const {jobListId, projectSummary, setupId, user, onClose, onSaved, onRefresh}=props;
   if (isHiddenProject({...projectSummary,jobListId:jobListId??projectSummary?.jobListId})) return null;
-  if (setupId) return <UnnumberedProjectEditor key={`setup:${setupId}`} setupId={setupId} user={user} onLeave={onClose} onSaved={onSaved}/>;
+  if (setupId) return <UnnumberedProjectEditor key={`setup:${setupId}`} setupId={setupId} user={user} onLeave={onClose} onSaved={onSaved} onRefresh={onRefresh}/>;
   return jobListId ? <NumberedProjectEditDrawer key={`job:${jobListId}`} {...props}/> : null;
 }
 
@@ -161,6 +168,7 @@ function NumberedProjectEditDrawer({
   user,
   onClose,
   onSaved,
+  onRefresh,
 }) {
   const role = String(user?.appRole || '').toUpperCase();
   const canEdit = ['ADMIN','OPERATIONS','MANAGEMENT_ADMIN'].includes(role) && Number(jobListId) !== 24 && !projectSummary?.projectCompleted;
@@ -171,8 +179,13 @@ function NumberedProjectEditDrawer({
   const { editor, state, dirty: hasUnsavedChanges, needsReview } = useActiveProjectEditor(jobListId, canEdit);
   const {editor: metricsEditor, state: metricsState, dirty: metricsDirty} = useActiveProjectMetrics(jobListId, canEditMetrics);
   const [combinedSaving, setCombinedSaving] = useState(false);
+  const [combinedNotice,setCombinedNotice]=useState(null);
   const combinedSavingRef = useRef(false);
   const jis=useNumberedProjectJis(jobListId,canEdit,()=>onSaved?.());
+  const coreOwned=usesCoreDelta(jis.detail);
+  const nativeOwned=atomicEnabled(jis.detail)&&['NOT_LOADED','LOADED'].includes(jis.detail?.providerDetails);
+  const nativeNeedsLegacy=nativeOwned&&jis.detail.providerDetails==='NOT_LOADED';
+  const legacyCoreEditable=canEdit&&!!jis.detail&&!coreOwned&&!jis.loading&&!jis.review&&!jis.busy;
   const payload = state.project.snapshot;
   const form = state.project.draft;
   const loading = state.project.loading && !payload;
@@ -180,7 +193,10 @@ function NumberedProjectEditDrawer({
   const [externalDirty,setExternalDirty]=useState(false),[externalSaving,setExternalSaving]=useState(false);
   const [additionalSaving,setAdditionalSaving]=useState(false);
   const [teamSaving,setTeamSaving]=useState(false);
-  const saving = state.saving || metricsState.saving || combinedSaving || jis.busy || externalSaving || additionalSaving || teamSaving;
+  const [refreshingProject,setRefreshingProject]=useState(false);
+  const refreshInFlight=useRef(false);
+  const [refreshCycle,setRefreshCycle]=useState(0);
+  const saving = refreshingProject || state.saving || metricsState.saving || combinedSaving || jis.busy || externalSaving || additionalSaving || teamSaving;
   const anyDirty = hasUnsavedChanges || metricsDirty || jis.dirty;
   const anyNeedsReview = needsReview || metricsState.unresolved || metricsState.conflict || jis.review;
   const [cognitoPayload, setCognitoPayload] = useState(null);
@@ -249,15 +265,16 @@ function NumberedProjectEditDrawer({
   useEffect(() => { setGcPreviewName(null); }, [jobListId]);
 
   useEffect(() => {
-    if (!canInspectChoices || !jobListId) {
+    if (jis.loading || nativeNeedsLegacy || !canInspectChoices || !jobListId) {
       setDesignDirectory(null);
       setDesignDirectoryError(false);
+      setDesignDirectoryLoading(false);
       return undefined;
     }
     const controller = new AbortController();
     setDesignDirectoryLoading(true);
     setDesignDirectoryError(false);
-    requestJson('/api/project-setups/authoring/form206', {signal: controller.signal})
+    requestJson('/api/project-setups/authoring/form206?projectEditor=true', {signal: controller.signal})
       .then(value => {
         if (!controller.signal.aborted) setDesignDirectory(validateForm206Directory(value));
       })
@@ -271,15 +288,16 @@ function NumberedProjectEditDrawer({
         if (!controller.signal.aborted) setDesignDirectoryLoading(false);
       });
     return () => controller.abort();
-  }, [canInspectChoices, jobListId, designDirectoryRetry]);
+  }, [canInspectChoices, jobListId, designDirectoryRetry, jis.loading, nativeNeedsLegacy]);
 
   useEffect(() => {
     referenceEpoch.current += 1;
     notifiedRevision.current = 0;
     setCognitoPayload(null); setCognitoError(null);
-    void loadCognitoDetail();
+    if (!jis.loading && !nativeOwned) void loadCognitoDetail();
+    else {setCognitoLoading(false);setReferenceRefreshing(false);}
     return () => { referenceEpoch.current += 1; referenceRequest.current?.abort(); };
-  }, [loadCognitoDetail]);
+  }, [loadCognitoDetail, jis.loading, nativeOwned]);
 
   const loadStaffing = useCallback(async () => {
     if (!jobListId) return;
@@ -323,6 +341,7 @@ function NumberedProjectEditDrawer({
       // Refresh the directory independently: its failure must not replay a successful write.
       Promise.resolve().then(() => onSavedRef.current?.()).catch(() => {});
     }
+    if(nativeOwned)return undefined;
     let cancelled = false;
     const timers = [];
     const delays = state.queued.length ? [0, 3000, 6000] : [0];
@@ -336,7 +355,7 @@ function NumberedProjectEditDrawer({
     // Bounded reads of read-only reference sections only. Editable drafts are never overwritten.
     timers.push(window.setTimeout(() => { void run(0); }, 0));
     return () => { cancelled = true; timers.forEach(window.clearTimeout); referenceRequest.current?.abort(); };
-  }, [state.refreshKey, state.saving, loadCognitoDetail]);
+  }, [state.refreshKey, state.saving, loadCognitoDetail, nativeOwned]);
 
 
   const jisFields=new Map((jis.detail?.fields||[]).map(field=>[field.key,field]));
@@ -358,24 +377,49 @@ function NumberedProjectEditDrawer({
       emailKey={emailKey} addressKeys={addressKeys} directories={designDirectory||{}}
       lookup={<JisField field={{...field,label}} value={selectedId} onChange={v=>jis.change(field,v)} disabled={!jis.canEdit||saving}/>}/>;
   }
-  function updateField(name, value) { editor.edit('project', name, value); }
+  function updateField(name, value) { if(legacyCoreEditable)editor.edit('project', name, value); }
   const loadDetail = () => editor.load('project');
 
+  async function refreshProject(){
+    if(refreshInFlight.current||saving||state.project.loading||jis.loading)return;
+    if((anyDirty||anyNeedsReview||additionalDirty||externalDirty)&&!window.confirm('Refresh the project and discard unsaved local changes? Saved changes will remain saved.'))return;
+    refreshInFlight.current=true;setRefreshingProject(true);
+    try{
+      // Do not discard uncertain core values: its existing load/merge routine
+      // reconciles them. Ordinary local changes may be discarded after consent.
+      if(!needsReview)editor.discard();
+      setCombinedNotice(null);
+      jis.reload();setRefreshCycle(x=>x+1);setDesignDirectoryRetry(x=>x+1);
+      await Promise.all([editor.load('project'),metricsEditor.load({force:true}),...(!nativeOwned?[loadCognitoDetail({fresh:true})]:[]),loadStaffing(),...(canInspectChoices?[retryGcOptions()]:[]),Promise.resolve().then(()=>onRefresh?.()).catch(()=>{})]);
+    }finally{refreshInFlight.current=false;setRefreshingProject(false);}
+  }
+
   async function saveChanges() {
-    if (combinedSavingRef.current || state.saving || metricsState.saving || externalSaving || additionalSaving || teamSaving || anyNeedsReview || (!canEdit && !canEditMetrics)) return;
-    combinedSavingRef.current = true;
-    setCombinedSaving(true);
+    if (refreshInFlight.current || combinedSavingRef.current || saving || anyNeedsReview || jis.loading || (!canEdit && !canEditMetrics)) return;
+    // Validate all local lanes before sending the first mutation. The controllers
+    // retain their authoritative fresh-read / revision checks and recovery.
     try {
-      // The two destinations are independent commits. Stop on an unconfirmed
-      // metrics save; never replay PATCH or imply a cross-system transaction.
-      if (metricsDirty) {
-        const saved = await metricsEditor.save();
-        if (!saved) return;
-        Promise.resolve().then(() => onSavedRef.current?.()).catch(() => {});
-      }
-      // Direct JIS details first; SQL core update workers may then project a new version.
-      if (jis.dirty && !await jis.save()) return;
-      if (hasUnsavedChanges && canEdit) {await editor.save();jis.reload();}
+      if(metricsDirty)validateMetricEdits(metricsState.snapshot,metricsState.draft);
+      if(jis.dirty){if(!jis.canEdit)throw Error('Supplemental information is not currently editable. Refresh to review.');buildNumberedChanges(jis.detail,jis.values);}
+      if(hasUnsavedChanges){if(!legacyCoreEditable)throw Error('Project authority changed. Refresh before saving old core edits.');const error=editor.validateDraft();if(error)throw Error(error);}
+    }catch(error){setCombinedNotice({type:'error',message:error.message});return;}
+    combinedSavingRef.current = true;
+    setCombinedSaving(true);setCombinedNotice(null);
+    try {
+      const result=await saveProjectEditLanes({metricsDirty,fieldsDirty:jis.dirty,coreDirty:hasUnsavedChanges,
+        saveMetrics:async()=>{const ok=await metricsEditor.save();if(ok)Promise.resolve().then(()=>onSavedRef.current?.()).catch(()=>{});return ok;},
+        saveFields:()=>jis.save(),saveCore:async()=>{
+          await editor.save();
+          const next=editor.getSnapshot();
+          const verified=!next.conflicts.length&&!next.project.unresolved&&!next.general.unresolved&&
+            !['project','general'].some(section=>changedFields(section,next[section].base,next[section].draft).length);
+          if(verified)jis.reload();
+          return verified;
+        }});
+      const labels={metrics:'Project quantities',fields:coreOwned?'SQL and supplemental project information':'Supplemental project information',core:'Core project details'};
+      const coreState=editor.getSnapshot();
+      if(!result.ok)setCombinedNotice({type:'error',message:`${result.saved.length?result.saved.map(k=>labels[k]).join(' and ')+' saved. ':''}${labels[result.failed]} could not be confirmed. Review before saving again. Later lanes were not sent.`});
+      else if(result.saved.length)setCombinedNotice({type:'success',message:result.saved.includes('core')&&coreState.notice?.message?coreState.notice.message:'Changes saved.'});
     } finally {
       combinedSavingRef.current = false;
       setCombinedSaving(false);
@@ -383,16 +427,16 @@ function NumberedProjectEditDrawer({
   }
 
   function requestClose() {
-    if (saving) return;
+    if (saving||refreshInFlight.current) return;
     if ((anyDirty || anyNeedsReview || additionalDirty || externalDirty) && !window.confirm('Leave this project and discard unsaved edits? Saved changes are not undone.')) return;
     onClose();
   }
 
   function discardChanges() {
-    if (saving || metricsState.unresolved) return;
+    if (saving || refreshInFlight.current || metricsState.unresolved) return;
     if (!window.confirm('Discard all unsaved edits? Changes that already saved will stay saved.')) return;
     editor.discard();
-    metricsEditor.discard();
+    setCombinedNotice(null);metricsEditor.discard();
     jis.discard();
   }
 
@@ -432,6 +476,38 @@ function NumberedProjectEditDrawer({
     cognito: cognitoPayload?.generalContractor,
   });
 
+  const jisValue=key=>{const field=jisFields.get(key);return field?(Object.hasOwn(jis.values,key)?jis.values[key]:referenceValue(field)):undefined;};
+  const officeRoles=OFFICE_ROLES.map(role=>{
+    if(!coreOwned&&role.key!=='surveyorITUserId')return coreOfficeDescriptor(role,form,people,job,legacyCoreEditable);
+    const descriptor=officeDescriptor(role,jisFields.get(role.key),jisValue(role.key),jis.canEdit);
+    if(coreOwned&&role.key!=='surveyorITUserId'){
+      const eligible=new Set(people.filter(p=>String(p?.projectRole||'').toUpperCase()===role.role).map(p=>Number(p.sharePointId)));
+      descriptor.options=descriptor.options.filter(o=>eligible.has(o.id));
+      if(!descriptor.options.length)descriptor.canEdit=false;
+    }
+    if(!jisFields.has(role.key))descriptor.currentLabel=cognitoPayload?.riggsStartup?.surveyor?.label||'';
+    return descriptor;
+  });
+  const legacyContact={...cognitoPayload?.gcProjectManagement,...cognitoPayload?.gcSuperintendent};
+  const legacyContactKey={gcPmOffice:'gcpmOffice',gcPmMobile:'gcpmMobile',gcPmEmail:'gcpmEmail',gcSuperName:'gcSuperName',gcSuperMobile:'gcSuperMobile',gcSuperEmail:'gcSuperEmail'};
+  const contacts=gcContacts(Object.fromEntries(GC_ROLES.flatMap(role=>role.keys).map(key=>[key,key==='gcPmName'&&!coreOwned
+    ? {key,value:form?.gcpm??'',canEdit:legacyCoreEditable&&!saving,canClear:true}
+    : contactDescriptor(jisFields.get(key),jisFields.has(key)?jisValue(key):legacyContact[legacyContactKey[key]],jis.canEdit&&!saving,key)])));
+  function changeOfficeRole(key,value){
+    if(saving)return;
+    if(coreOwned||key==='surveyorITUserId'){const field=jisFields.get(key);if(field)jis.change(field,value);}
+    else if(canEdit)updateField(key,value);
+  }
+  function changeContacts(changes){
+    if(saving)return;
+    if(coreOwned){jis.changeMany(changes);return;}
+    const {gcPmName,...supplemental}=changes;
+    if(Object.hasOwn(changes,'gcPmName')&&!canEdit)return;
+    if(Object.keys(supplemental).length&&(!jis.canEdit||Object.keys(supplemental).some(key=>!jisFields.get(key)?.editable)))return;
+    if(Object.keys(supplemental).length)jis.changeMany(supplemental);
+    if(Object.hasOwn(changes,'gcPmName'))updateField('gcpm',gcPmName);
+  }
+
   return (
     <FloatingEditorShell
       eyebrow={
@@ -439,7 +515,7 @@ function NumberedProjectEditDrawer({
           ? (canEdit ? 'COMPLETED PROJECT · EDIT PROJECT' : 'COMPLETED PROJECT · VIEW PROJECT')
           : (canEdit ? 'ACTIVE PROJECT' : (canEditMetrics ? 'ACTIVE PROJECT · METRICS' : 'ACTIVE PROJECT · VIEW ONLY'))
       }
-      title={job.jobName || projectSummary?.jobName || 'Loading project…'}
+      title={(coreOwned?jis.detail.jobName:job.jobName) || projectSummary?.jobName || 'Loading project…'}
       subtitle={job.jobNumber ? `Job #${job.jobNumber}` : 'Job number unavailable'}
       backLabel="Back to Projects"
       onClose={requestClose}
@@ -447,37 +523,11 @@ function NumberedProjectEditDrawer({
       className={`bid-log-edit-drawer active-project-edit-drawer project-setup-editor${managementPreview ? ' management-admin-project-drawer' : ''}`}
       bodyClassName="bid-log-edit-body project-setup-body"
       scrollSurface
-      headerActions={!loading && !loadError && payload && form ? (
-        <div className="active-project-header-controls"><button type="button" className="secondary-button project-sections-toggle" disabled={saving || cognitoLoading || referenceRefreshing} onClick={()=>{if((jis.dirty||jis.review)&&!window.confirm('Reload project information and discard local changes?'))return;jis.reload();void loadCognitoDetail({fresh:true});}}>Reload details</button><ProjectSectionsToggle rootRef={sectionsRef} disabled={saving || cognitoLoading}/></div>
-      ) : null}
-      footer={
-        (canEdit || canEditMetrics) && !loading && !loadError && payload && form ? (
-          <footer ref={footerRef} className="bid-log-edit-footer floating-editor-footer">
-            <div className="floating-editor-footer-status">
-              <small>
-                {saving ? (state.phase || 'Saving quantities…') : anyNeedsReview ? 'Review the latest values before saving.'
-                  : anyDirty ? 'Unsaved changes.' : additionalDirty || externalDirty ? 'Team has unsaved changes.' : 'No unsaved changes.'}
-              </small>
-              {anyDirty && (
-                <span className="floating-editor-dirty-indicator">
-                  Unsaved changes
-                </span>
-              )}
-            </div>
-
-            <div className="bid-log-edit-footer-actions">
-              <button type="button" className="secondary-button" onClick={discardChanges}
-                disabled={saving || metricsState.unresolved || (!anyDirty && !state.conflicts.length)}>
-                Discard Changes
-              </button>
-              <button type="button" className="bid-log-save-button" onClick={saveChanges}
-                disabled={(!canEdit && !canEditMetrics) || saving || anyNeedsReview || !anyDirty || state.project.loading || state.general.loading || (metricsDirty && !metricsState.snapshot)}>
-                {saving ? 'Saving…' : 'Save Changes'}
-              </button>
-            </div>
-          </footer>
-        ) : null
-      }
+      headerActions={!loading&&!loadError&&payload&&form?<ActiveProjectHeaderControls rootRef={sectionsRef} onRefresh={refreshProject} busy={refreshingProject} disabled={saving||cognitoLoading||referenceRefreshing||jis.loading||state.project.loading}/>:null}
+      footer={(canEdit || canEditMetrics) && !loading && !loadError && payload && form?<ActiveProjectFooter footerRef={footerRef} saving={saving} dirty={anyDirty} teamDirty={additionalDirty||externalDirty} review={anyNeedsReview} phase={state.phase}
+        canDiscard={!saving&&!refreshingProject&&!metricsState.unresolved&&(anyDirty||state.conflicts.length>0)}
+        canSave={!saving&&!refreshingProject&&!anyNeedsReview&&anyDirty&&!state.project.loading&&!state.general.loading&&!jis.loading&&(!metricsDirty||!!metricsState.snapshot)}
+        onDiscard={discardChanges} onSave={saveChanges}/>:null}
     >
           {loading && (
             <div className="bid-edit-message">
@@ -511,68 +561,69 @@ function NumberedProjectEditDrawer({
                 </div>
               ) : null}
 
-              <ActionToast message={metricsState.notice || state.notice?.message} type={metricsState.notice ? 'success' : (state.notice?.type || 'success')} style={{ bottom: toastBottom }}
-                onDismiss={() => {editor.dismissNotice(); metricsEditor.dismissNotice();}} />
+              <ActionToast message={combinedNotice?.message || metricsState.notice || state.notice?.message} type={combinedNotice?.type || (metricsState.notice ? 'success' : (state.notice?.type || 'success'))} style={{ bottom: toastBottom }}
+                onDismiss={() => {setCombinedNotice(null);editor.dismissNotice(); metricsEditor.dismissNotice();}} />
               <ActiveProjectSaveReview state={state} editor={editor} />
-              {jis.error&&<div className="bid-edit-message error" role="alert">{jis.error} <button type="button" className="secondary-button" disabled={saving} onClick={()=>{if(!jis.dirty||window.confirm('Discard local project information changes?'))jis.reload();}}>Reload information</button></div>}
+              {jis.error&&<div className="bid-edit-message error" role="alert">{jis.error} {jis.receiptPending&&<button type="button" className="secondary-button" disabled={saving} onClick={()=>jis.checkReceipt()}>Check save receipt</button>} <button type="button" className="secondary-button" disabled={saving} onClick={()=>{if(!jis.dirty||window.confirm('Discard local project information changes?'))jis.reload();}}>Reload information</button></div>}
               {jis.loading&&<small role="status">Loading editable project information…</small>}
-              {jis.detail?.holdReason==='SYNC_PENDING'&&<small role="status">Project sync in progress. Reload details when it finishes to edit supplemental fields.</small>}
+              {jis.detail?.providerDetails==='NOT_LOADED'&&<small role="status">SQL project values loaded. Legacy-only details and dependent editing require a provider refresh. <button type="button" className="secondary-button" disabled={saving||jis.dirty||jis.receiptPending} onClick={()=>jis.reload()}>Load legacy details</button></small>}
+              {jis.notice&&jis.detail?.holdReason!=='SYNC_PENDING'&&<small role="status">{jis.notice}</small>}
+              {jis.detail?.holdReason==='SYNC_PENDING'&&<small role="status">{atomicEnabled(jis.detail)?(jis.canEdit?'Saved to SQL · Syncing to legacy systems. Ordinary fields remain editable; dependent fields are temporarily locked.':'Project information saved to SQL. Compatibility sync pending.'):'Project sync in progress. Refresh when it finishes to edit project information.'}</small>}
 
-              <div ref={sectionsRef} key={jobListId} className="active-project-section-flow">
-              <div className="active-project-layout-pair">
-                <ActiveProjectSection sectionId="basics" kicker="PROJECT" title="Project basics" className="bid-edit-section" initiallyOpen>
+              {jis.detail?.holdReason==='REFRESH_REQUIRED'&&<small role="status">{atomicEnabled(jis.detail)?'SQL save confirmed. Refreshing current project information; refresh manually if needed.':'SQL changes saved. Refresh project information before another edit.'}</small>}
+              {jis.detail?.holdReason==='OPERATION_REVIEW'&&<small role="status">Project synchronization requires review. Reload after resolution.</small>}
+              <ActiveProjectEditorLayout rootRef={sectionsRef}
+                basics={<ActiveProjectSection sectionId="basics" kicker="PROJECT" title="Project basics" className="bid-edit-section" initiallyOpen>
                   <div className="bid-edit-grid active-project-core-grid">
-                    <Field label="Project Name"><input type="text" value={form.jobName}
-                      disabled={!canEdit || saving} onChange={event=>updateField('jobName',event.target.value)}/></Field>
-                    <Field label="Project Type"><select value={form.jobType}
-                      disabled={!canEdit || saving} onChange={event=>updateField('jobType',event.target.value)}>
-                      <option value="">Select…</option>{[...new Set([...jobTypes,form.jobType].filter(Boolean))].map(value=><option key={value} value={value}>{value}</option>)}</select></Field>
-                    <Field label="Purpose"><select value={form.purpose}
-                      disabled={!canEdit || saving} onChange={event=>updateField('purpose',event.target.value)}>
-                      <option value="">Select…</option>{[...new Set([...purposes,form.purpose].filter(Boolean))].map(value=><option key={value} value={value}>{value}</option>)}</select></Field>
+                    {coreOwned?jf("jobName"):(<Field label="Project Name"><input type="text" value={form.jobName}
+                      disabled={!legacyCoreEditable || saving} onChange={event=>updateField('jobName',event.target.value)}/></Field>)}
+                    {coreOwned?jf("jobType"):(<Field label="Project Type"><select value={form.jobType}
+                      disabled={!legacyCoreEditable || saving} onChange={event=>updateField('jobType',event.target.value)}>
+                      <option value="">Select…</option>{[...new Set([...jobTypes,form.jobType].filter(Boolean))].map(value=><option key={value} value={value}>{value}</option>)}</select></Field>)}
+                    {coreOwned?jf("purpose"):(<Field label="Purpose"><select value={form.purpose}
+                      disabled={!legacyCoreEditable || saving} onChange={event=>updateField('purpose',event.target.value)}>
+                      <option value="">Select…</option>{[...new Set([...purposes,form.purpose].filter(Boolean))].map(value=><option key={value} value={value}>{value}</option>)}</select></Field>)}
                     {jf("contractFlag",<ProjectContractType value={cognitoPayload?.contract}/>)}
                   </div>
 
-                </ActiveProjectSection>
-                <ActiveProjectSection sectionId="location" kicker="LOCATION" title="Location & schedule" className="bid-edit-section" initiallyOpen>
+                </ActiveProjectSection>}
+                location={<ActiveProjectSection sectionId="location" kicker="LOCATION" title="Location & schedule" className="bid-edit-section" initiallyOpen>
                   <div className="bid-edit-grid active-project-location-grid">
-                    <Field label="Street Address"><input type="text" value={form.streetAddress}
-                      disabled={!canEdit || saving} onChange={event=>updateField('streetAddress',event.target.value)}/></Field>
-                    <Field label="City / State / ZIP"><input type="text" value={form.cityStateZip}
-                      disabled={!canEdit || saving} onChange={event=>updateField('cityStateZip',event.target.value)}/></Field>
-                    <Field label="Anticipated Start"><input type="date" value={form.anticipatedStartDate}
-                      disabled={!canEdit || saving} onChange={event=>updateField('anticipatedStartDate',event.target.value)}/></Field>
+                    {coreOwned?jf("streetAddress"):(<Field label="Street Address"><input type="text" value={form.streetAddress}
+                      disabled={!legacyCoreEditable || saving} onChange={event=>updateField('streetAddress',event.target.value)}/></Field>)}
+                    {coreOwned?jf("cityStateZip"):(<Field label="City / State / ZIP"><input type="text" value={form.cityStateZip}
+                      disabled={!legacyCoreEditable || saving} onChange={event=>updateField('cityStateZip',event.target.value)}/></Field>)}
+                    {coreOwned?jf("anticipatedStartDate"):(<Field label="Anticipated Start"><input type="date" value={form.anticipatedStartDate}
+                      disabled={!legacyCoreEditable || saving} onChange={event=>updateField('anticipatedStartDate',event.target.value)}/></Field>)}
                     {jf("estimatedDurationMonths",<ReadField label="Estimated duration (months)" value={cognitoPayload?.riggsStartup?.estimatedDuration}/>)}
+                    {coreOwned&&["plannedStartDate","plannedEndDate","scheduleNotes"].map(key=>jf(key))}
                   </div>
-                </ActiveProjectSection>
-              </div>
-
-              <ProjectQuantitiesLayout rows={buildingRows} canAdd={canAddBuildings} editing={Object.hasOwn(jis.values,"buildingNames")} onAdd={addBuildings}
+                </ActiveProjectSection>}
+                quantities={<ProjectQuantitiesLayout rows={buildingRows} canAdd={canAddBuildings} editing={Object.hasOwn(jis.values,"buildingNames")} onAdd={addBuildings}
                 metrics={<ActiveProjectSection sectionId="metrics" kicker="METRICS" title="Project Metrics" className="bid-edit-section" initiallyOpen>
                   <ProjectMetricsFields state={metricsState} editor={metricsEditor} canEdit={canEditMetrics} blocked={saving}
                     reference={{squareFootage:projectSummary?.squareFootage,cubicYards:projectSummary?.cubicYards}} onReload={reloadMetrics}/>
               </ActiveProjectSection>}
                 commercial={<ActiveProjectSection sectionId="admin" kicker="ADMINISTRATION" title="Contract & Financial Details" className="bid-edit-section active-project-admin-section" initiallyOpen>
                     <div className="bid-edit-grid two-column active-project-admin-grid">
-                      <Field label="Retention"><span className="project-value-affix suffix">{!String(form.retention??'').trim().endsWith('%')&&<span aria-hidden="true">%</span>}<input type="text" value={form.retention}
-                        disabled={!canEdit || saving} onChange={event=>updateField('retention',event.target.value)}/></span></Field>
+                      {coreOwned?jf("retention"):(<Field label="Retention"><span className="project-value-affix suffix">{!String(form.retention??'').trim().endsWith('%')&&<span aria-hidden="true">%</span>}<input type="text" value={form.retention}
+                        disabled={!legacyCoreEditable || saving} onChange={event=>updateField('retention',event.target.value)}/></span></Field>)}
                       <div className="project-contract-comparison">
                         {jf("operationalContractAmount",<ReadField label="JIS contract amount (not Foundation total)" value={cognitoPayload?.contractsAndAdministration?.contractAmount==null?null:money(cognitoPayload.contractsAndAdministration.contractAmount)}/>)}
                         <small className="project-foundation-reference">{foundationReference.label}: {foundationReference.amount==null?'Not available':money(foundationReference.amount)}</small>
                       </div>
                       {jf("bond",<ReadField label="Bond" value={cognitoPayload?.contractsAndAdministration?.bond}/>)}
                       {jf("parcel",<ReadField label="Parcel" value={cognitoPayload?.contractsAndAdministration?.parcel}/>)}
-                      <ReadField label="OH&P" value={cognitoPayload?.contractsAndAdministration?.ohp}/>
-                      <ReadField label="Lender" value={cognitoPayload?.lenderInformation?.lender}/>
-                      <ReadField label="Lender street" value={cognitoPayload?.lenderInformation?.lenderStreet}/>
-                      <ReadField label="Lender city / state / ZIP" value={cognitoPayload?.lenderInformation?.lenderCityStateZip}/>
+                      {nativeOwned?jf("ohp"): <ReadField label="OH&P" value={cognitoPayload?.contractsAndAdministration?.ohp}/>}
+                      {nativeOwned?jf("lender"): <ReadField label="Lender" value={cognitoPayload?.lenderInformation?.lender}/>}
+                      {nativeOwned?jf("lenderStreet"): <ReadField label="Lender street" value={cognitoPayload?.lenderInformation?.lenderStreet}/>}
+                      {nativeOwned?jf("lenderCityStateZip"): <ReadField label="Lender city / state / ZIP" value={cognitoPayload?.lenderInformation?.lenderCityStateZip}/>}
                     </div>
                   </ActiveProjectSection>}
                 buildings={<ActiveProjectSection sectionId="buildings" kicker="BUILDINGS" title="Buildings" initiallyOpen>
                   {jf("buildingNames",<ProjectBuildingRows rows={cognitoPayload?.generalInformation?.buildingNames}/>)}
-                </ActiveProjectSection>}/>
-
-              <ActiveProjectSection sectionId="parties" kicker="PARTIES" title="Owner / Developer & General Contractor" className="bid-edit-section active-project-parties-section" initiallyOpen>
+                </ActiveProjectSection>}/>}
+                parties={<ActiveProjectSection sectionId="parties" kicker="PARTIES" title="Owner / Developer & General Contractor" className="bid-edit-section active-project-parties-section" initiallyOpen>
                 <div className="active-project-parties-grid">
                   <div className="active-project-party-block"><h4>Owner / Developer</h4>
                     <div className="bid-edit-grid two-column">
@@ -581,9 +632,9 @@ function NumberedProjectEditDrawer({
 
                   </div>
                   <div className="active-project-party-block"><h4>General Contractor</h4>
-                    <div className="design-team-person-card">
+                    {coreOwned?<ProjectReferenceContactCard field={jisFields.get("gcLookupId")} selectedId={jisValue("gcLookupId")} fields={jisFields} emailKey="gcEmail" addressKeys={["gcStreetAddress","gcCityStateZip"]} directories={{gcs:gcOptions}} lookup={<ActiveProjectGcPicker value={jisValue("gcLookupId")} lookupOptions={jisFields.get("gcLookupId")?.options||[]} currentLabel={jisFields.get("gcLookupId")?.value||""} options={gcOptions} loading={gcOptionsLoading} error={gcOptionsError} disabled={!jis.canEdit||!jisFields.get("gcLookupId")?.editable||saving} onChange={v=>jis.change(jisFields.get("gcLookupId"),v)} onRetry={retryGcOptions}/>}/>:<div className="design-team-person-card">
                       <ActiveProjectGcPicker value={displayGcName} options={gcOptions}
-                        loading={gcOptionsLoading} error={gcOptionsError} disabled={!canInspectChoices||saving}
+                        loading={gcOptionsLoading} error={gcOptionsError} disabled={!legacyCoreEditable||saving}
                         onChange={value=>managementPreview ? setGcPreviewName(value) : updateField('gc',value)}
                         onRetry={retryGcOptions} previewing={isGcPreview}/>
                       <DesignTeamContactDetails
@@ -592,12 +643,11 @@ function NumberedProjectEditDrawer({
                         <strong>Not saved · Preview only</strong>
                         <button type="button" className="secondary-button" onClick={()=>setGcPreviewName(null)}>Revert</button>
                       </div>}
-                    </div>
+                    </div>}
                   </div>
                 </div>
-              </ActiveProjectSection>
-
-              <ActiveProjectSection sectionId="design" kicker="DESIGN" title="Design Team" className="bid-edit-section active-project-design-section" initiallyOpen>
+              </ActiveProjectSection>}
+                design={<ActiveProjectSection sectionId="design" kicker="DESIGN" title="Design Team" className="bid-edit-section active-project-design-section" initiallyOpen>
                 {jis.detail?<div className="design-team-section"><div className="project-setup-design-grid">
                   {designContactCard('architectLookupId','Architect of record','architectEmail',['architectAddress'])}
                   {designContactCard('structuralEngineerLookupId','Structural engineer of record','structuralEngineerEmail',['structuralEngineerAddress'])}
@@ -616,42 +666,31 @@ function NumberedProjectEditDrawer({
                   directoryError={designDirectoryError}
                   onRetry={() => setDesignDirectoryRetry(value => value + 1)}
                   editable={false}/>}
-              </ActiveProjectSection>
-
-              <div className="active-project-layout-pair active-project-teams-pair">
-                <ActiveProjectSection sectionId="riggs" kicker="TEAM" title="Riggs Team" className="bid-edit-section" initiallyOpen>
-                  <ActiveProjectOfficeTeam values={form} people={people} onChange={updateField}
-                    disabled={!canEdit || saving}/>
-                  {jf("surveyorITUserId",<ReadField label="Surveyor" value={cognitoPayload?.riggsStartup?.surveyor?.label}/>)}
-                </ActiveProjectSection>
-                <ActiveProjectSection sectionId="gc" kicker="TEAM" title="GC Team" className="bid-edit-section" initiallyOpen>
-                  <ActiveProjectGcTeam pmName={form.gcpm}
-                    superName={cognitoPayload?.gcSuperintendent?.gcSuperName||''}
-                    pmReference={cognitoPayload?.gcProjectManagement||null}
-                    onChange={updateField} disabled={!canEdit || saving}/>
-                  {jis.detail&&<div className="bid-edit-grid two-column">{['gcPmOffice','gcPmMobile','gcPmEmail','gcSuperName','gcSuperMobile','gcSuperEmail'].map(key=>jf(key))}</div>}
-                </ActiveProjectSection>
-              </div>
-
-              <ActiveProjectSection sectionId="fieldStaffing" kicker="TEAM" title="Field Team" initiallyOpen>
+              </ActiveProjectSection>}
+                riggs={<ActiveProjectSection sectionId="riggs" kicker="TEAM" title="Riggs Team" className="bid-edit-section" initiallyOpen>
+                  <ActiveProjectOfficeTeam roles={officeRoles} onChange={changeOfficeRole} disabled={saving}/>
+                </ActiveProjectSection>}
+                gc={<ActiveProjectSection sectionId="gc" kicker="TEAM" title="GC Team" className="bid-edit-section" initiallyOpen>
+                  <ActiveProjectGcTeam contacts={contacts} onChange={changeContacts} disabled={saving} complete={!!jis.detail||!!cognitoPayload}/>
+                </ActiveProjectSection>}
+                staffing={<ActiveProjectSection sectionId="fieldTeam" kicker="TEAM" title="Field Team" initiallyOpen>
                 <ProjectFieldTeam jobListId={jobListId} projectName={job.jobName}
-                  anticipatedStart={job.anticipatedStartDate} duration={cognitoPayload?.riggsStartup?.estimatedDuration}
+                  anticipatedStart={coreOwned?jis.detail.coreAuthority.values.anticipatedStartDate:job.anticipatedStartDate} duration={coreOwned?jis.detail.coreAuthority.values.estimatedDurationMonths:cognitoPayload?.riggsStartup?.estimatedDuration}
                   payload={staffingPayload} loading={staffingLoading} error={staffingError} onRetry={loadStaffing}
-                  canInspect={canInspectChoices} blocked={saving}/>
-              </ActiveProjectSection>
-              <ActiveProjectSection sectionId="additionalMembers" kicker="TEAM" title="Additional Team" initiallyOpen>
-                <ProjectTeamPopup projectName={job.jobName} internalAvailable={role==='ADMIN'&&canEdit}
+                  canInspect={canInspectChoices} canSaveStaffing={canEdit} reloadKey={refreshCycle} blocked={saving}/>
+              </ActiveProjectSection>}
+                additional={<ActiveProjectSection sectionId="additionalMembers" kicker="TEAM" title="Additional Team" initiallyOpen>
+                <ProjectTeamPopup projectName={job.jobName} internalAvailable={canEdit}
                   canEdit={canEdit} blocked={saving} internalDirty={additionalDirty} externalDirty={externalDirty}
                   internalSaving={additionalSaving} externalSaving={externalSaving} onCombinedSavingChange={setTeamSaving}
-                  internal={<ActiveProjectAdditionalMembers jobListId={jobListId} canEdit={role==='ADMIN'&&canEdit}
-                    blocked={state.saving||metricsState.saving||combinedSaving||jis.busy||externalSaving}
+                  internal={<ActiveProjectAdditionalMembers jobListId={jobListId} canEdit={canEdit}
+                    blocked={refreshingProject||state.saving||metricsState.saving||combinedSaving||jis.busy||externalSaving} reloadKey={refreshCycle}
                     onDirtyChange={setAdditionalDirty} onSavingChange={setAdditionalSaving} onSaved={()=>onSavedRef.current?.()}/>}
                   external={<ProjectExternalTeam jobListId={jobListId} canEdit={canEdit}
-                    blocked={state.saving||metricsState.saving||combinedSaving||jis.busy||additionalSaving}
+                    blocked={refreshingProject||state.saving||metricsState.saving||combinedSaving||jis.busy||additionalSaving} reloadKey={refreshCycle}
                     onDirtyChange={setExternalDirty} onSavingChange={setExternalSaving}/>}/>
-              </ActiveProjectSection>
-
-              <ActiveProjectSection sectionId="scope" kicker="SCOPE" title="Scope & Notes" className="bid-edit-section active-project-scope-section" initiallyOpen>
+              </ActiveProjectSection>}
+                scope={<ActiveProjectSection sectionId="scope" kicker="SCOPE" title="Scope & Notes" className="bid-edit-section active-project-scope-section" initiallyOpen>
                 {jis.detail?<div className="active-project-scope-grid"><div className="active-project-scope-column"><h4>Scope & requirements</h4>{jf("scope")}<div className="active-project-scope-flags">{jf("leed")}{jf("ndaRequired")}</div></div><div className="active-project-scope-column"><h4>Notes</h4>{jf("comments")}</div></div>:<div className="active-project-scope-grid">
                   <div className="active-project-scope-column"><h4>Scope & requirements</h4>
                     <div className="active-project-readonly-field"><span>Scope</span>
@@ -666,31 +705,18 @@ function NumberedProjectEditDrawer({
                       <strong>{cognitoPayload?.riggsStartup?.comments||'—'}</strong></div>
                   </div>
                 </div>}
-              </ActiveProjectSection>
-
-
-              <div className="active-project-jis-reference">
-                {referenceRefreshing && <p className="project-reference-refresh-note" role="status">Refreshing details…</p>}
+              </ActiveProjectSection>}
+                reference={<>
+{referenceRefreshing && <p className="project-reference-refresh-note" role="status">Refreshing details…</p>}
                 {jis.detail?<>
-                  <ActiveProjectSection sectionId="suppliers" kicker="MATERIALS" title="Authorized Suppliers & Contracts" className="bid-edit-section">
-                    <div className="m9b-supplier-grid"><div className="m9b-supplier-header"><strong>Category</strong><strong>Supplier</strong><strong>Amount</strong><strong>Contracts</strong></div>{SUPPLIERS.map(([key,label])=><div key={key} className="m9b-supplier-row"><strong>{label}</strong>{['Supplier','Amount','Files'].map(s=>jf(key+s,null,true))}</div>)}</div>
-                  </ActiveProjectSection>
-                  <div className="active-project-layout-pair active-project-reference-pair">
-                    {['concrete','detailing'].map((id)=><ActiveProjectSection key={id} sectionId={id} kicker="PROJECT" title={{concrete:'Concrete & Mix Designs',detailing:'Detailing & Submittals'}[id]} className="bid-edit-section"><div className="bid-edit-grid two-column">{projectEditorSectionFields(jis.detail.fields,id).map(f=>jf(f.key))}</div></ActiveProjectSection>)}
-                  </div>
-                  <ActiveProjectSection sectionId="closeout" kicker="CLOSEOUT" title="Closeout" className="bid-edit-section">
-                    <div className="bid-edit-grid two-column">{projectEditorSectionFields(jis.detail.fields,'closeout').filter(f=>f.lane!=='workflow').map(f=>jf(f.key))}</div>
-                    <div className="information-sheet-subheading">Recorded closeout status · read-only</div>
-                    <div className="project-information-grid">{projectEditorSectionFields(jis.detail.fields,'closeout').filter(f=>f.lane==='workflow').map(f=>jf(f.key))}</div>
-                  </ActiveProjectSection>
+                  <ActiveProjectReferenceSections fields={jis.detail.fields} renderField={(key,compact=false)=>jf(key,null,compact)}/>
                   <ActiveProjectSection sectionId="services" kicker="INFORMATION" title="Project Information" className="bid-edit-section" initiallyOpen><ProjectServiceBindings detail={jis.detail}/></ActiveProjectSection>
                 </>:<ActiveProjectCognitoSections compact payload={cognitoPayload}
                   loading={cognitoLoading} error={cognitoError}
                   onRetry={() => loadCognitoDetail({fresh:true})} jobListId={jobListId}/>}
                 {job.entryLink && <a className="active-project-source-link" href={job.entryLink}
                   target="_blank" rel="noreferrer">Open original Cognito entry ↗</a>}
-              </div>
-              </div>
+</>}/>
             </>
           )}
     </FloatingEditorShell>

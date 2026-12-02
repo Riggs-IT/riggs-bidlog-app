@@ -27,20 +27,22 @@ class Tests(unittest.TestCase):
             self.assertEqual(self.client.patch(self.path,json=self.body).status_code,403)
             self.assertEqual(self.client.patch(self.path,json=self.body,headers={**self.write_headers,'Sec-Fetch-Site':'cross-site'}).status_code,403)
             relay.assert_not_called()
-    def test_management_can_read_not_save(self):
+    def test_management_can_read_and_save(self):
         self.user=SimpleNamespace(eid=176,app_role='MANAGEMENT_ADMIN')
         with patch.object(data_api,'request_unnumbered_project_editor',return_value={'externalState':'CREATED_UNNUMBERED'}) as relay:
             self.assertEqual(self.client.get(self.path).status_code,200)
-            self.assertEqual(self.client.patch(self.path,json=self.body,headers=self.write_headers).status_code,403)
-            relay.assert_called_once_with(actor_eid=176,setup_id=SID)
+            relay.assert_called_once_with(actor_eid=176,setup_id=SID);relay.reset_mock()
+            self.assertEqual(self.client.patch(self.path,json=self.body,headers=self.write_headers).status_code,200)
+            relay.assert_called_once_with(actor_eid=176,setup_id=SID,body=self.body)
     def test_management_directory_and_contract_preview_remain_visible(self):
         self.user=SimpleNamespace(eid=176,app_role='MANAGEMENT_ADMIN')
         with patch.object(data_api,'request_unnumbered_project_editor',return_value={'externalState':'CREATED_UNNUMBERED'}) as relay:
             self.assertEqual(self.client.get('/api/project-setups/jis').status_code,200)
             relay.assert_called_once_with(actor_eid=176)
             relay.reset_mock()
-            self.assertEqual(self.client.patch(self.path,json={**self.body,'changes':{'contractFlag':True}},headers=self.write_headers).status_code,403)
-            relay.assert_not_called()
+            body={**self.body,'changes':{'contractFlag':True}}
+            self.assertEqual(self.client.patch(self.path,json=body,headers=self.write_headers).status_code,200)
+            relay.assert_called_once_with(actor_eid=176,setup_id=SID,body=body)
     def test_viewer_denied_and_actor_in_body_rejected(self):
         with patch.object(data_api,'request_unnumbered_project_editor') as relay:
             self.user=SimpleNamespace(eid=2021,app_role='VIEWER')

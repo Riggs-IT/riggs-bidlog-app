@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import {
   useEffect,
   useRef,
@@ -69,24 +70,7 @@ export default function FloatingEditorShell({
           surfaceRef.current?.scrollBy({top: event.deltaY, left: 0, behavior: 'auto'});
         }
       }}
-      onMouseDown={event => {
-        if (
-          event.target === event.currentTarget
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      }}
-      onClick={event => {
-        if (
-          event.target === event.currentTarget
-          && !saving
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
-          onClose();
-        }
-      }}
+      {...modalBackdropProps(onClose,{disabled:saving})}
     >
       <section
         ref={surfaceRef}

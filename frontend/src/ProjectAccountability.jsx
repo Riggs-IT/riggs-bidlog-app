@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import {visibleProjects} from './projectVisibility.mjs';
 import {teamBadgeTextColor} from './teamBadgeIdentity.js';
 import {facetRows} from './viewFilters.js';
@@ -1977,16 +1978,7 @@ export default function ProjectAccountability({
           <div
             className="side-filter-backdrop"
             role="presentation"
-            onMouseDown={
-              event => {
-                if (
-                  event.target
-                  === event.currentTarget
-                ) {
-                  setCompletedFilterDrawerOpen(false);
-                }
-              }
-            }
+            {...modalBackdropProps(()=>setCompletedFilterDrawerOpen(false))}
           >
             <aside
               className="side-filter-drawer"

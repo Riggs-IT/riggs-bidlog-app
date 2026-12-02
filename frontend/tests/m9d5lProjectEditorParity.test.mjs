@@ -42,9 +42,10 @@ test('preflight quantity validation rejects blanks and fractional counts but pre
 });
 test('both editors use the common metrics fields and the same header layout, no standalone metrics save',()=>{
  for(const name of ['ActiveProjectEditDrawer.jsx','UnnumberedProjectEditor.jsx']){
-  const src=read(name);for(const s of ['ProjectMetricsFields','ProjectQuantitiesLayout','active-project-core-grid','active-project-location-grid','active-project-admin-grid','Save Changes','Discard Changes','Reload details'])assert.ok(src.includes(s),`${name}: ${s}`);
+  const src=read(name);for(const s of ['ProjectMetricsFields','ProjectQuantitiesLayout','active-project-core-grid','active-project-location-grid','active-project-admin-grid','ActiveProjectFooter','ActiveProjectHeaderControls','ActiveProjectEditorLayout'])assert.ok(src.includes(s),`${name}: ${s}`);
   assert.doesNotMatch(src,/Save Metrics|Discard Metrics/);
  }
+ const shared=read('ActiveProjectEditorSections.jsx');for(const s of ['Save Changes','Discard Changes','Refresh Project'])assert.ok(shared.includes(s));
  const u=read('UnnumberedProjectEditor.jsx');assert.ok(u.indexOf('validateMetricEdits(metricsState.snapshot,metricsState.draft)')<u.indexOf('await saveProjectEditLanes('));
  assert.match(u,/dirty\|\|metricsDirty/);assert.match(u,/metricsEditor.discard\(\)/);
  const fields=read('ProjectMetricsFields.jsx');assert.match(fields,/state.snapshot\?\.panelApplicable===true/);assert.match(fields,/fields.length===3\?'three-column':'two-column'/);

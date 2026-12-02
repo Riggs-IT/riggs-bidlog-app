@@ -4270,9 +4270,9 @@ def get_project_setup_identity_directory(*, actor_eid: int) -> dict:
 
 
 # AP4F3D verified Form 206 candidate directory. The provider token stays on bridge.
-def get_project_setup_form206_directory(*, actor_eid: int) -> dict:
+def get_project_setup_form206_directory(*, actor_eid: int, project_editor: bool = False) -> dict:
     result = _project_setup_authoring_request(
-        "GET", "/v1/project-setups/authoring/form206", actor_eid=actor_eid
+        "GET", "/v1/project-setups/authoring/form206" + ("?projectEditor=true" if project_editor else ""), actor_eid=actor_eid
     )
     if (result.get("source") != "RIGGSDATAHUB_FORM206_MIRROR"
             or result.get("persistence") != "SQL_DRAFT_ONLY"
@@ -4461,13 +4461,20 @@ def request_field_team_availability(*, actor_eid: int, role: str, employee_eid: 
 
 
 
-def request_setup_staffing(*, actor_eid: int, setup_id: UUID, body: dict | None = None) -> dict:
+def request_setup_staffing(*, actor_eid: int, setup_id: UUID | None = None, job_id: int | None = None, body: dict | None = None) -> dict:
     """SQL-only planning; preserve operation ID and never auto-retry a mutation."""
-    if type(actor_eid) is not int or not 0 < actor_eid <= 2147483647 or not setup_id.int:
+    if type(actor_eid) is not int or not 0 < actor_eid <= 2147483647:
         raise DataAPIRequestRejected(422, 'field_team_invalid_request')
+    if (setup_id is None)==(job_id is None):
+        raise DataAPIRequestRejected(422, 'field_team_invalid_request')
+    if job_id is not None and (type(job_id) is not int or not 0 < job_id <= 2147483647 or job_id==24):
+        raise DataAPIRequestRejected(404, 'field_team_plan_not_found')
+    if setup_id is not None and (not isinstance(setup_id, UUID) or not setup_id.int):
+        raise DataAPIRequestRejected(422, 'field_team_invalid_request')
+    scope = f'numbered/{job_id}' if job_id is not None else str(setup_id)
     try:
         response = _get_http_client().request('PATCH' if body is not None else 'GET',
-            f'/v1/project-setups/jis/{setup_id}/field-team/plans', json=body,
+            f'/v1/project-setups/jis/{scope}/field-team/plans', json=body,
             headers=_request_headers(include_service_auth=True, actor_eid=actor_eid))
     except (httpx.TimeoutException, httpx.RequestError):
         raise DataAPIUnavailable('Staffing outcome unavailable; resolve the exact operation.') from None
@@ -4481,14 +4488,19 @@ def request_setup_staffing(*, actor_eid: int, setup_id: UUID, body: dict | None 
         _raise_common_failure(response, operation='Setup staffing')
         raise DataAPIInvalidResponse('Invalid staffing response.')
     result = _json_object(response, operation='Setup staffing')
-    if (result.get('setupId') != str(setup_id) or type(result.get('revision')) is not int
+    identity_ok = (type(result.get('jobListId')) is int and result['jobListId']==job_id
+                   and result.get('setupId') is None) if job_id is not None else (
+                   result.get('setupId')==str(setup_id) and result.get('jobListId') is None)
+    if job_id is not None:
+        import re
+        if not isinstance(result.get('snapshotToken'),str) or not re.fullmatch(r'[0-9A-F]{64}',result['snapshotToken']):
+            raise DataAPIInvalidResponse('Invalid staffing snapshot.')
+    if (not identity_ok or type(result.get('revision')) is not int
             or not 0 <= result['revision'] <= 9007199254740991):
         raise DataAPIInvalidResponse('Invalid staffing identity.')
     if body is None:
         if type(result.get('canEdit')) is not bool or not isinstance(result.get('plans'),list):
             raise DataAPIInvalidResponse('Invalid staffing plans.')
-        if actor_eid != 2021 and result['canEdit']:
-            raise DataAPIInvalidResponse('Invalid staffing permission.')
     elif (result.get('operationId') != body['operationId'] or result['revision'] != body['expectedRevision'] + 1
           or type(result.get('replayed')) is not bool or type(result.get('scheduleId')) is not int
           or not 0 < result['scheduleId'] <= 9007199254740991
@@ -4511,10 +4523,76 @@ def request_numbered_project_editor(*,actor_eid:int,job_id:int,body:dict|None=No
         _raise_common_failure(response,operation='Numbered project editor')
         raise DataAPIInvalidResponse('Invalid project editor response.')
     result=_json_object(response,operation='Numbered project editor')
+    if body is not None and body.get('expectedSupplementalRevision') is not None:
+        # A confirmed SQL receipt is deliberately distinct from a provider
+        # PATCH receipt. Never downgrade an owned command to the old result.
+        authority=result.get('supplementalAuthority')
+        fields=result.get('changedFields');queued=result.get('queuedSync')
+        revision=authority.get('revision') if isinstance(authority,dict) else None
+        if (result.get('jobListId')!=job_id or result.get('cognitoEntryId')!=body.get('expectedEntryId')
+                or not isinstance(result.get('jobNumber'),str) or not result['jobNumber'].strip() or result['jobNumber']=='11111'
+                or not isinstance(authority,dict) or authority.get('mode')!='SQL' or not isinstance(revision,str)
+                or len(revision)!=16 or any(c not in '0123456789abcdefABCDEF' for c in revision)
+                or not isinstance(authority.get('values'),dict) or len(authority['values'])!=42
+                or not isinstance(fields,list) or not all(isinstance(k,str) and k in body['changes'] for k in fields)
+                or len(set(fields))!=len(fields) or result.get('result')!=('SQL_SAVED' if fields else 'SQL_NO_CHANGE')
+                or queued!= (['COGNITO'] if fields else [])
+                or (revision.upper()!=body['expectedSupplementalRevision'].upper())!=bool(fields)):
+            raise DataAPIInvalidResponse('Invalid numbered SQL supplemental receipt.')
+        return result
     detail=result.get('detail') if body is not None else result
     if not isinstance(detail,dict) or detail.get('externalState')!='NUMBERED' or detail.get('jobListId')!=job_id or detail.get('setupId') is not None or detail.get('cognitoEntryId') in (966,1199) or not detail.get('jobNumber') or (body is not None and result.get('result') not in ('NO_CHANGE','VERIFIED')):
         raise DataAPIInvalidResponse('Invalid numbered project editor identity.')
     return result
+
+
+def request_numbered_atomic(*,actor_eid:int,job_id:int,body:dict|None=None,receipt:bool=False):
+    """Fixed typed route; receipt lookup is not an automatic write retry."""
+    import re
+    from .project_jis_atomic_contract import CORE_KEYS,SUPPLEMENTAL_KEYS,AtomicJisProxyRequest
+    if type(job_id) is not int or not 0<job_id<=2147483647 or job_id==24 or type(actor_eid) is not int or actor_eid<=0:
+        raise DataAPIRequestRejected(404,'project_setup_not_found')
+    if body is not None:body=AtomicJisProxyRequest.model_validate(body).model_dump(mode='json')
+    elif receipt:raise DataAPIRequestRejected(422,'project_setup_invalid_request')
+    suffix='/status' if body is None else '/receipt' if receipt else ''
+    try:
+        response=_get_http_client().request('GET' if body is None else 'POST',f'/v1/project-setups/jis/numbered/{job_id}/atomic{suffix}',json=body,
+            headers=_request_headers(include_service_auth=True,actor_eid=actor_eid))
+    except (httpx.TimeoutException,httpx.RequestError):raise DataAPIUnavailable('Project save unavailable; check the original receipt, do not replay.') from None
+    if response.status_code!=200:
+        code=_detail(response)
+        if code in _SETUP_ERRORS.get(response.status_code,set()):raise DataAPIRequestRejected(response.status_code,code)
+        if response.status_code==422:raise DataAPIRequestRejected(422,'project_setup_invalid_request')
+        _raise_common_failure(response,operation='Atomic project editor')
+        raise DataAPIInvalidResponse('Invalid atomic project response.')
+    r=_json_object(response,operation='Atomic project editor')
+    def need(ok):
+        if not ok:raise DataAPIInvalidResponse('Invalid atomic project receipt.')
+    def revision(v,n):return isinstance(v,str) and re.fullmatch('[0-9a-fA-F]{'+str(n)+'}',v) is not None
+    need(type(r.get('jobListId')) is int and r['jobListId']==job_id)
+    if body is not None and r.get('result')=='RECEIPT_NOT_FOUND':
+        need(receipt and set(r)=={'result','operationId','jobListId'} and r['operationId']==body['operationId'])
+        return r
+    need(type(r.get('cognitoEntryId')) is int and r['cognitoEntryId']>0 and r['cognitoEntryId'] not in (966,1195,1198,1199)
+         and isinstance(r.get('jobNumber'),str) and bool(r['jobNumber'].strip()) and r['jobNumber']!='11111')
+    if body is None:
+        need(revision(r.get('coreRevision'),64) and revision(r.get('supplementalRevision'),16) and all(type(r.get(k)) is bool for k in ('syncPending','saveBlocked','canEdit')))
+        return r
+    need(r['cognitoEntryId']==body['expectedEntryId'] and r['jobNumber']==body['expectedJobNumber'] and r.get('operationId')==body['operationId'])
+    need(type(r.get('replayed')) is bool and r.get('requiresRefresh') is r['replayed'] and (not receipt or r['replayed']))
+    changed=False
+    for lane,keys,n in (('core',CORE_KEYS,64),('supplemental',SUPPLEMENTAL_KEYS,16)):
+        a=r.get(lane+'Authority');fields=r.get(lane+'ChangedFields');delta=body[lane+'Changes'] or {}
+        need(isinstance(a,dict) and a.get('mode')=='SQL' and revision(a.get('revision'),n) and isinstance(a.get('values'),dict) and set(a['values'])==keys)
+        need(isinstance(fields,list) and all(isinstance(k,str) and k in delta for k in fields) and len(set(fields))==len(fields))
+        need((a['revision'].upper()!=body['expected'+lane.capitalize()+'Revision'].upper())==bool(fields))
+        changed=changed or bool(fields)
+    need(r.get('result')==('SQL_SAVED' if changed else 'SQL_NO_CHANGE'))
+    core_projection=any(k not in ('plannedStartDate','plannedEndDate','scheduleNotes') for k in r['coreChangedFields'])
+    for key,required in (('cognitoOutboxId',core_projection or bool(r['supplementalChangedFields'])),('sharePointOutboxId',core_projection)):
+        v=r.get(key);need(isinstance(v,str) and re.fullmatch(r'[1-9][0-9]{0,18}',v) and int(v)<=9223372036854775807 if required else v is None)
+    need(r['cognitoOutboxId'] is None or r['cognitoOutboxId']!=r['sharePointOutboxId'])
+    return r
 
 
 # External Team: typed project scope and session actor; no provider credentials in BFF.
@@ -4538,3 +4616,29 @@ def request_project_external_team(*,actor_eid:int,setup_id:UUID|None=None,job_id
     if result.get('setupId')!=(str(setup_id) if setup_id is not None else None) or result.get('jobListId')!=job_id or (body is not None and result.get('operationId')!=body.get('operationId')):
         raise DataAPIInvalidResponse('External team identity mismatch.')
     return result
+
+
+def request_numbered_atomic_recovery(*,actor_eid:int,job_id:int,body:dict):
+    """Receipt status only. Never send a command to the mutation route."""
+    from .project_jis_atomic_contract import AtomicJisRecoveryRequest
+    if type(job_id) is not int or not 0<job_id<=2147483647 or job_id==24 or type(actor_eid) is not int or actor_eid<=0:
+        raise DataAPIRequestRejected(404,'project_setup_not_found')
+    body=AtomicJisRecoveryRequest.model_validate(body).model_dump(mode='json')
+    try:
+        response=_get_http_client().request('POST',f'/v1/project-setups/jis/numbered/{job_id}/atomic/recovery',json=body,
+            headers=_request_headers(include_service_auth=True,actor_eid=actor_eid))
+    except (httpx.TimeoutException,httpx.RequestError):
+        raise DataAPIUnavailable('Project receipt unavailable.') from None
+    if response.status_code!=200:
+        code=_detail(response)
+        if code in _SETUP_ERRORS.get(response.status_code,set()):raise DataAPIRequestRejected(response.status_code,code)
+        if response.status_code==422:raise DataAPIRequestRejected(422,'project_setup_invalid_request')
+        _raise_common_failure(response,operation='Atomic receipt recovery')
+        raise DataAPIInvalidResponse('Invalid receipt recovery response.')
+    r=_json_object(response,operation='Atomic receipt recovery')
+    if (set(r)!={'result','jobListId','cognitoEntryId','jobNumber','operationId','requestHash'}
+        or r['result'] not in ('RECEIPT_COMMITTED','RECEIPT_NOT_FOUND') or type(r['jobListId']) is not int or r['jobListId']!=job_id
+        or type(r['cognitoEntryId']) is not int or r['cognitoEntryId']!=body['expectedEntryId'] or r['jobNumber']!=body['expectedJobNumber']
+        or r['operationId']!=body['operationId'] or r['requestHash']!=body['requestHash'].upper()):
+        raise DataAPIInvalidResponse('Invalid receipt recovery identity.')
+    return r

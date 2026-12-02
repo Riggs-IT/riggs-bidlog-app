@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import { useEffect } from 'react';
 
 import OriginatingBidPanel from './OriginatingBidPanel.jsx';
@@ -40,11 +41,7 @@ export default function OriginatingBidAttentionDrawer({
     <div
       className="billing-drawer-backdrop"
       role="presentation"
-      onMouseDown={event => {
-        if (event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
+      {...modalBackdropProps(onClose)}
     >
       <aside
         className="billing-drawer originating-bid-attention-drawer"

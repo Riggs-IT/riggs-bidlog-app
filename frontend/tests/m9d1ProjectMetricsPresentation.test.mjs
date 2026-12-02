@@ -28,7 +28,7 @@ test('pending metrics use the same card, independent SQL persistence and one foo
  const source=read('UnnumberedProjectEditor.jsx');assert.match(source,/renderSection\(\['metrics','METRICS','Project Metrics'\]\)/);
  assert.match(source,/<ProjectMetricsFields state=\{metricsState\} editor=\{metricsEditor\}/);
  assert.match(source,/saveMetrics:\(\)=>metricsEditor.save\(\)/);
- assert.match(source,/disabled=\{!canSave\} onClick=\{\(\)=>void save\(\)\}/);
+ assert.match(source,/canSave=\{canSave\}.*onSave=\{\(\)=>void save\(\)\}/);assert.match(read("ActiveProjectEditorSections.jsx"),/disabled=\{!canSave\} onClick=\{onSave\}/);
  assert.doesNotMatch(source,/Save Metrics|Discard Metrics/);
 });
 test('formatting keeps missing and zero distinct and does not mark untouched precision dirty',()=>{

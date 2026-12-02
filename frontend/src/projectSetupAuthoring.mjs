@@ -29,6 +29,10 @@ export function createSetupOperationId(cryptoApi = globalThis.crypto) {
   const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
+export function mayEditActiveProject(user) {
+  return Number.isSafeInteger(user?.eid) && user.eid > 0
+    && ['ADMIN','OPERATIONS','MANAGEMENT_ADMIN'].includes(String(user?.appRole || '').trim().toUpperCase());
+}
 export function mayInspectSetup(user) {
   return user?.canReviewProjectSetup === true
     && ['ADMIN','MANAGEMENT_ADMIN'].includes(String(user?.appRole || '').trim().toUpperCase());

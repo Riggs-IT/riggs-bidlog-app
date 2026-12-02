@@ -2791,6 +2791,16 @@ async def active_project_update_proxy(
             detail="invalid_active_project_update",
         )
 
+    if payload.get('action')=='core_delta':
+        from .project_setup_authoring import _same_origin_json
+        from .project_core_delta_contract import CoreDeltaProxyRequest
+        from pydantic import ValidationError
+        _same_origin_json(request)
+        try:
+            payload=CoreDeltaProxyRequest.model_validate(payload).model_dump(mode='json')
+        except (ValidationError,ValueError,UnicodeError):
+            raise HTTPException(422,'project_setup_invalid_request') from None
+
     try:
         # Browser-supplied actor identity is never trusted. The current
         # authenticated Bid Log session supplies the EID server-to-server.

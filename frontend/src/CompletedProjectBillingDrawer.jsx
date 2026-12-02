@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import {
   useEffect,
   useMemo,
@@ -544,16 +545,7 @@ export default function CompletedProjectBillingDrawer({
   return (
     <div
       className="completed-drawer-backdrop"
-      onMouseDown={
-        event => {
-          if (
-            event.target
-            === event.currentTarget
-          ) {
-            onClose();
-          }
-        }
-      }
+      {...modalBackdropProps(onClose)}
     >
       <aside
         className="completed-drawer"

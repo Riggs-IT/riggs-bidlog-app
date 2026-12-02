@@ -58,7 +58,7 @@ test('role-gated browsing uses authorized JIS fields; metrics use separate edito
   const picker=code('ActiveProjectDesignTeam.jsx');
   assert.match(drawer,/const canInspectChoices = canEdit \|\| managementPreview/);
   assert.match(drawer,/useGcReference\(canInspectChoices\)/);
-  assert.match(drawer,/if \(!canInspectChoices \|\| !jobListId\)/);
+  assert.match(drawer,/if \(jis.loading \|\| nativeNeedsLegacy \|\| !canInspectChoices \|\| !jobListId\)/);
   assert.match(drawer,/editable=\{false\}/);assert.match(drawer,/disabled=\{!jis.canEdit\|\|saving\}/);
   assert.match(drawer,/managementPreview \? setGcPreviewName\(value\) : updateField\('gc',value\)/);
   assert.match(drawer,/\(canEdit \|\| canEditMetrics\) && !loading && !loadError/);

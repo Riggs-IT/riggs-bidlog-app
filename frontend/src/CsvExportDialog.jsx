@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import { useEffect } from 'react';
 import './CsvExportDialog.css';
 
@@ -14,9 +15,7 @@ export default function CsvExportDialog({ open, onClose, onMonthly, onBreakdown,
   if (!open) return null;
 
   return (
-    <div className="csv-export-backdrop" role="presentation" onMouseDown={event => {
-      if (event.target === event.currentTarget) onClose();
-    }}>
+    <div className="csv-export-backdrop" role="presentation" {...modalBackdropProps(onClose)}>
       <section className="csv-export-dialog" role="dialog" aria-modal="true" aria-labelledby="csv-export-title">
         <div className="csv-export-heading">
           <div>

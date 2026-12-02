@@ -22,15 +22,15 @@ test('directory explicit refresh bypasses detail cache; normal read does not',as
 });
 test('numbered field staffing occupies its own full-width section, not paired office card',()=>{
   const drawer=read('ActiveProjectEditDrawer.jsx'),staff=read('ActiveProjectStaffingOrganizer.jsx'),css=read('styles/10-active-projects.css');
-  const office=drawer.indexOf('sectionId="riggs"'),gc=drawer.indexOf('sectionId="gc"'),full=drawer.indexOf('sectionId="fieldStaffing"'),organizer=drawer.indexOf('<ProjectFieldTeam');
-  assert.ok(office<gc&&gc<full&&full<organizer);assert.match(drawer.slice(gc,full),/<\/ActiveProjectSection>\s*<\/div>/);
+  const office=drawer.indexOf('sectionId="riggs"'),gc=drawer.indexOf('sectionId="gc"'),full=drawer.indexOf('sectionId="fieldTeam"'),organizer=drawer.indexOf('<ProjectFieldTeam');
+  assert.ok(office<gc&&gc<full&&full<organizer);assert.match(read("ActiveProjectEditorSections.jsx"),/active-project-teams-pair"[^\n]*\{riggs\}\{gc\}<\/div>\s*\{staffing\}/);
   assert.match(css,/active-project-field-staffing-section \.project-team-organizer-grid \{grid-template-columns:minmax\(0,/);
   assert.doesNotMatch(staff,/controlled test project|Current assignments are shown in the Organizer timeline/);
   assert.doesNotMatch(drawer,/writeEnabled=\{Number\(jobListId\) === 24\}/);
 });
 test('manual reload and existing post-save refresh bypass cache; no browser persistent storage',()=>{
   const drawer=read('ActiveProjectEditDrawer.jsx'),pending=read('UnnumberedProjectEditor.jsx');
-  assert.match(drawer,/quiet: true, fresh: true/);assert.match(drawer,/jis.reload\(\);void loadCognitoDetail\(\{fresh:true\}\)/);
+  assert.match(drawer,/quiet: true, fresh: true/);assert.match(drawer,/jis.reload\(\);setRefreshCycle/);assert.match(drawer,/loadCognitoDetail\(\{fresh:true\}\)/);
   assert.match(pending,/cycle\?'\?fresh=true'/);assert.doesNotMatch(pending,/localStorage|sessionStorage/);
 });
 

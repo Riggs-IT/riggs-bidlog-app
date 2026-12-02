@@ -1,5 +1,6 @@
 from pathlib import Path
 import unittest
+import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,17 +52,25 @@ class ActiveProjectStaffingWiringTests(unittest.TestCase):
             ROOT / "frontend/src/ActiveProjectStaffingOrganizer.jsx"
         ).read_text()
 
-        # AP4F3O moves office-role picks to a dedicated team component,
-        # but keeps Operations staffing and Additional Members independent.
-        self.assertIn("<ActiveProjectOfficeTeam", drawer)
-        self.assertIn("values={form}", drawer)
-        self.assertIn("people={people}", drawer)
-        self.assertIn("onChange={updateField}", drawer)
+        # Both Active Project lifecycles use the shared descriptor-driven UI.
+        # Keep field staffing and Additional Members on their independent lanes.
+        pending = (ROOT / "frontend/src/UnnumberedProjectEditor.jsx").read_text()
+        for editor in (drawer, pending):
+            self.assertIn("<ActiveProjectOfficeTeam roles={officeRoles}", editor)
+            self.assertIn("OFFICE_ROLES.map(role=>", editor)
+            self.assertIn("<ProjectFieldTeam", editor)
+            self.assertIn("<ActiveProjectAdditionalMembers", editor)
+        self.assertIn("onChange={changeOfficeRole}", drawer)
+        self.assertIn("coreOfficeDescriptor(role,form,people,job,legacyCoreEditable)", drawer)
+        self.assertIn("officeDescriptor(role,jisFields.get(role.key),jisValue(role.key),jis.canEdit)", drawer)
+        self.assertIn("if(coreOwned||key==='surveyorITUserId'){const field=jisFields.get(key);if(field)jis.change(field,value);}", drawer)
+        self.assertIn("else if(canEdit)updateField(key,value)", drawer)
+        self.assertIn("officeDescriptor(role,field,field?getValue(field):null,canEdit)", pending)
+        self.assertIn("onChange={(key,value)=>{const field=byKey.get(key);if(field)change(field,value);}}", pending)
         self.assertIn('aria-label="Riggs Team"', office_team)
-        self.assertIn("const OFFICE_ROLES = [", office_team)
-        self.assertIn("<ProjectFieldTeam", drawer)
         self.assertNotIn("onWrite={writeStaffing}", drawer)
-        self.assertIn("<ActiveProjectAdditionalMembers", drawer)
+        self.assertNotIn("fetch(", office_team)
+        self.assertNotIn("/api/", office_team)
         self.assertNotIn("staffing/assign", office_team)
         self.assertNotIn("staffing/unassign", office_team)
         self.assertNotIn("CurrentSuperintendentEditor", office_team)
@@ -92,19 +101,27 @@ class ActiveProjectStaffingWiringTests(unittest.TestCase):
         ).read_text()
 
         self.assertIn("<ActiveProjectOfficeTeam", drawer)
-        # Verify the actual AP4F3O role-to-field mapping, not the old
-        # inline role= JSX props that no longer exist in the drawer.
-        for role, field in (
-            ("PM", "pmITUserId"),
-            ("APM", "apmITUserId"),
-            ("PE", "peITUserId"),
-        ):
-            self.assertIn(f"{{field:'{field}', role:'{role}'", office_team)
-        self.assertIn("person?.projectRole", office_team)
-        self.assertIn(".toUpperCase() === role.role", office_team)
-        self.assertIn("person.sharePointId", office_team)
-        self.assertIn("options={directory[editor.role.role]}", office_team)
-        self.assertIn("onChange(role.field,String(id))", office_team)
+        # Role eligibility and ID types now belong to the adapters, not JSX.
+        model = (ROOT / "frontend/src/activeProjectTeamModel.mjs").read_text()
+        roles = re.search(r"export const OFFICE_ROLES\s*=\s*\[(.*?)\];", model, re.S)
+        self.assertIsNotNone(roles)
+        self.assertEqual(
+            re.findall(r"key:\s*'([^']+)'\s*,\s*role:\s*'([^']+)'", roles.group(1)),
+            [("pmITUserId", "PM"), ("apmITUserId", "APM"),
+             ("peITUserId", "PE"), ("surveyorITUserId", "SURVEYOR")],
+        )
+        self.assertIn("String(p?.projectRole||'').toUpperCase()===role.role", model)
+        self.assertIn("id:String(p.sharePointId)", model)
+        self.assertIn("options:field?.options??[]", model)
+        self.assertIn("canClear:field?.allowClear===true", model)
+        self.assertIn("d.options.find(o=>o.id===id)", model)
+        self.assertIn("if(!d?.canEdit)return {ok:false}", model)
+        self.assertIn("options={selected.options}", office_team)
+        self.assertIn("const result=officeSelection(r,id)", office_team)
+        self.assertIn("if(disabled||!result.ok)return", office_team)
+        self.assertIn("onChange(r.key,result.value)", office_team)
+        # Behavioral identity/clear and render assertions are also executed by
+        # the host's full Node suite (m9d5nSharedTeamContract/Render).
         # Field staffing continues using its separate role + EID filter.
         self.assertIn("person?.staffingRole", organizer)
         self.assertIn("role={role}", organizer)

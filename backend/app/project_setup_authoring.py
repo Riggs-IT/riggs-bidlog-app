@@ -109,7 +109,12 @@ def setup_identity_directory(current_user: CurrentUser = Depends(_reader)):
 
 
 @router.get("/form206")
-def form206_directory(current_user: CurrentUser = Depends(_reader)):
+def form206_directory(current_user: CurrentUser = Depends(get_current_user), projectEditor: bool = False):
+    if projectEditor:
+        from .project_setup_reviewers import active_project_editor
+        active_project_editor(current_user)
+        return _respond(lambda: data_api.get_project_setup_form206_directory(actor_eid=current_user.eid, project_editor=True))
+    require_project_setup_reviewer(current_user)
     return _respond(lambda: data_api.get_project_setup_form206_directory(actor_eid=current_user.eid))
 
 

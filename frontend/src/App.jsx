@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import {visibleProjects,visibleProjectRelated,isHiddenProject,isHiddenProjectName} from './projectVisibility.mjs';
 import {DATA_UPDATED_MESSAGE, DATA_UPDATING_MESSAGE, DATA_REFRESH_FAILED_MESSAGE, hasCacheReadProblem} from './refreshFeedback.js';
 import {PASSIVE_IDLE_WINDOW_MS} from './browserFreshness.js';
@@ -6288,16 +6289,7 @@ export default function App() {
           <div
             className="side-filter-backdrop"
             role="presentation"
-            onMouseDown={
-              event => {
-                if (
-                  event.target
-                  === event.currentTarget
-                ) {
-                  setFilterDrawerOpen(false);
-                }
-              }
-            }
+            {...modalBackdropProps(()=>setFilterDrawerOpen(false))}
           >
             <aside
               className="side-filter-drawer"

@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import {notifyWriteAuthFailure} from './writeAuthRecovery.mjs';
 import MoneyInput from './MoneyInput.jsx';
 import {
@@ -674,16 +675,7 @@ export default function ActiveBidBillingDrawer({
     <div
       className="billing-drawer-backdrop"
       role="presentation"
-      onMouseDown={
-        event => {
-          if (
-            event.target
-            === event.currentTarget
-          ) {
-            onClose();
-          }
-        }
-      }
+      {...modalBackdropProps(onClose)}
     >
       <aside
         className="billing-drawer active-bid-billing-drawer"

@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import { useEffect } from 'react';
 
 import './BidLogLifecyclePolish.css';
@@ -41,11 +42,7 @@ export default function BidLogConfirmDialog({
     <div
       className="bid-confirm-backdrop"
       role="presentation"
-      onMouseDown={event => {
-        if (event.target === event.currentTarget) {
-          onCancel?.();
-        }
-      }}
+      {...modalBackdropProps(onCancel)}
     >
       <section
         className="bid-confirm-dialog"

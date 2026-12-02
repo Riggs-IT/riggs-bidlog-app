@@ -53,7 +53,9 @@ test('whole row remains clickable; no details arrow; modal supports backdrop and
   const ui=readFileSync(new URL('../src/AdministrationPowerAutomate.jsx', import.meta.url),'utf8');
   assert.match(ui, /onClick=\{event => void readRuns\(flow, event.currentTarget\)\}/);
   assert.doesNotMatch(ui, /riggs-flow-row-chevron|<th[^>]*>Details<\/th>/);
-  assert.match(ui, /getBoundingClientRect\(\)/);
+  assert.match(ui, /modalBackdropProps\(closeRuns,\{native:true\}\)/);
+  const shared=readFileSync(new URL('../src/modalBackdrop.mjs', import.meta.url),'utf8');
+  assert.match(shared, /getBoundingClientRect\(\)/);
   assert.match(ui, /riggs-flow-portal-button/);
   assert.match(ui, /Latest verified run/);
 });

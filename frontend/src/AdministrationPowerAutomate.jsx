@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {
@@ -615,12 +616,7 @@ export default function AdministrationPowerAutomate({onSessionError}) {
         <dialog ref={inspectionDialogRef} className="riggs-flow-runs riggs-flow-inspection-dialog"
           aria-labelledby="riggs-flow-inspection-title"
           onCancel={event => {event.preventDefault(); closeRuns();}}
-          onClick={event => {
-            if (event.target !== event.currentTarget) return;
-            const bounds = event.currentTarget.getBoundingClientRect();
-            if (event.clientX < bounds.left || event.clientX > bounds.right ||
-              event.clientY < bounds.top || event.clientY > bounds.bottom) closeRuns();
-          }}>
+          {...modalBackdropProps(closeRuns,{native:true})}>
         <div className="riggs-flow-runs-heading">
           <div><h3 id="riggs-flow-inspection-title">{selectedFlow.name}</h3><small>{selectedFlow.environmentName}</small></div>
           <div className="riggs-flow-runs-actions">

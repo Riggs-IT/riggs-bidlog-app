@@ -66,9 +66,10 @@ test('AP4F3Q keeps existing write paths and top-level Active Project layout inta
   assert.match(drawer, /<ProjectFieldTeam/);
   assert.match(drawer, /<ActiveProjectCognitoSections compact/);
   assert.doesNotMatch(drawer, /writeEnabled=\{Number\(jobListId\) === 24\}/);
-  assert.match(drawer, /title=\{job.jobName \|\| projectSummary\?\.jobName/);
+  assert.match(drawer, /title=\{\(coreOwned\?jis\.detail\.jobName:job\.jobName\) \|\| projectSummary\?\.jobName/);
   assert.match(drawer, /<ActiveProjectDesignTeam/);
   assert.doesNotMatch(drawer, /<details className="active-project-full-reference"/);
-  assert.match(drawer, /className="active-project-jis-reference"/);
+  assert.match(drawer, /<ActiveProjectEditorLayout/);
+  assert.match(readFileSync(new URL("../src/ActiveProjectEditorSections.jsx",import.meta.url),"utf8"), /className="active-project-jis-reference"/);
   assert.match(css, /active-project-compact-sections/);
 });

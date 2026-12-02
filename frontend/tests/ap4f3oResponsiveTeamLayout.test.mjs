@@ -6,6 +6,8 @@ const setup=read('ProjectSetupEditor.jsx');
 const team=read('ProjectSetupTeamSections.jsx');
 const active=read('ActiveProjectEditDrawer.jsx');
 const activeTeams=read('ActiveProjectTeamSections.jsx');
+const activeLayout=read('ActiveProjectEditorSections.jsx');
+const activeModel=read('activeProjectTeamModel.mjs');
 const css=read('styles/10-active-projects.css');
 
 test('Project Setup matches project/location, owner/GC, two teams, scope/notes hierarchy',()=>{
@@ -43,11 +45,11 @@ test('Riggs chips are single-click, modal is unclipped and explanations removed'
   assert.match(team,/Confirm removal/);
 });
 test('Active Project heading prioritizes job name and retains source-specific writers',()=>{
-  assert.match(active,/title=\{job\.jobName \|\| projectSummary\?\.jobName/);
+  assert.match(active,/title=\{\(coreOwned\?jis\.detail\.jobName:job\.jobName\) \|\| projectSummary\?\.jobName/);
   assert.match(active,/subtitle=\{job\.jobNumber \? `Job #\$\{job\.jobNumber\}`/);
-  assert.match(active,/active-project-layout-pair/);
+  assert.match(activeLayout,/active-project-layout-pair/);
   assert.match(active,/active-project-parties-grid/);
-  assert.match(active,/active-project-teams-pair/);
+  assert.match(activeLayout,/active-project-teams-pair/);
   assert.match(active,/active-project-scope-grid/);
   assert.match(active,/<ActiveProjectOfficeTeam/);
   assert.match(active,/<ActiveProjectGcTeam/);
@@ -55,19 +57,18 @@ test('Active Project heading prioritizes job name and retains source-specific wr
   assert.match(active,/<ActiveProjectAdditionalMembers/);
   assert.doesNotMatch(active,/writeEnabled=\{Number\(jobListId\) === 24\}/);
   assert.match(active,/editor\.save\(\)/);
-  assert.match(active,/active-project-jis-reference/);
+  assert.match(activeLayout,/active-project-jis-reference/);
   assert.match(active,/compact payload=\{cognitoPayload\}/);
 });
-test('Active team editing is limited to verified office roles and legacy GC PM',()=>{
-  for(const field of ['pmITUserId','apmITUserId','peITUserId']) assert.ok(activeTeams.includes(field));
-  assert.match(activeTeams,/person\?\.projectRole/);
-  assert.match(activeTeams,/sharePointId/);
-  assert.match(activeTeams,/onChange\('gcpm',/);
-  assert.match(activeTeams,/GC Superintendent · JIS/);
-  assert.match(activeTeams,/Only the name is editable/);
-  assert.match(activeTeams,/type="tel"[^>]*disabled readOnly/);
-  assert.match(activeTeams,/type="email"[^>]*disabled readOnly/);
-  assert.doesNotMatch(activeTeams,/fetch\(|\/api\/|cognito\/forms|onChange\('gcSuper/);
+test('Active team editing retains verified office roles and separate GC core/supplemental ownership',()=>{
+  for(const field of ['pmITUserId','apmITUserId','peITUserId','surveyorITUserId']) assert.ok(activeModel.includes(field));
+  assert.match(activeModel,/p\?\.projectRole/);
+  assert.match(activeModel,/sharePointId/);
+  assert.match(active,/updateField\('gcpm',gcPmName\)/);
+  assert.match(active,/jis.changeMany\(supplemental\)/);
+  assert.match(activeModel,/GC Superintendent/);
+  assert.match(activeTeams,/disabled=\{disabled\|\|!f.canEdit\}/);
+  assert.doesNotMatch(activeTeams,/fetch\(|\/api\/|cognito\/forms/);
 });
 test('CSS stacks cards and retains person selection access on narrow screens',()=>{
   assert.match(css,/@media\(max-width:980px\)/);

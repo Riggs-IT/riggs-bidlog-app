@@ -26,7 +26,7 @@ import {
 import ActiveProjectEditDrawer from './ActiveProjectEditDrawer.jsx';
 import ProjectSetupAwaitingPanel from './ProjectSetupAwaitingPanel.jsx';
 import ProjectSetupEditor from './ProjectSetupEditor.jsx';
-import {mayAuthor,mayInspectSetup} from './projectSetupAuthoring.mjs';
+import {mayAuthor,mayEditActiveProject} from './projectSetupAuthoring.mjs';
 import ScheduleReviewFlag from './ScheduleReviewFlag.jsx';
 import ForecastBalanceFlag from './ForecastBalanceFlag.jsx';
 import {BalanceReviewAmount} from './BalanceReviewSummary.jsx';
@@ -594,7 +594,7 @@ export default function ActiveProjectsWorkspace({
   const [unnumberedError,setUnnumberedError]=useState(null);
   const unnumberedReadRef=useRef(null);
   const canReadSetupSummary = user?.canReviewProjectSetup === true;
-  const canReadCreatedProjects=mayInspectSetup(user);
+  const canReadCreatedProjects=mayEditActiveProject(user);
   const loadUnnumbered=useCallback(async({fresh=false}={})=>{
     unnumberedReadRef.current?.abort();
     if(!canReadCreatedProjects){setUnnumberedItems([]);setUnnumberedError(null);return true;}
@@ -1321,7 +1321,7 @@ export default function ActiveProjectsWorkspace({
         </div>
       </section>
 
-      {unnumberedError && canReadSetupSummary && <div className="bid-edit-message error active-project-list-error"><span>{unnumberedError}</span><button type="button" className="secondary-button" onClick={()=>void loadUnnumbered()}>Retry</button></div>}
+      {unnumberedError && canReadCreatedProjects && <div className="bid-edit-message error active-project-list-error"><span>{unnumberedError}</span><button type="button" className="secondary-button" onClick={()=>void loadUnnumbered()}>Retry</button></div>}
       {error && (
         <div className="bid-edit-message error active-project-list-error">
           <span>{error}</span>
@@ -1578,6 +1578,7 @@ export default function ActiveProjectsWorkspace({
         projectSummary={selectedProject}
         user={user}
         onClose={() => setEditProjectId(null)}
+        onRefresh={()=>Promise.all([loadProjects({quiet:true}),loadUnnumbered({fresh:true}),...(showCompleted?[loadCompletedProjects({quiet:true})]:[])])}
         onSaved={() => {
           void Promise.resolve().then(() => onProjectDataChanged?.()).catch(() => {});
           void loadProjects({ quiet: true });

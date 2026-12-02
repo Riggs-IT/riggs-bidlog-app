@@ -20,11 +20,11 @@ class TestMetricsBFF(unittest.TestCase):
     def test_session_actor_and_exact_patch(self):
         with patch.object(data_api,'request_unnumbered_project_metrics',return_value={'result':'UPDATED'}) as relay:
             r=self.client.patch(self.path,json=self.body,headers=self.hdr);self.assertEqual(r.status_code,200);relay.assert_called_once_with(actor_eid=2021,setup_id=SID,body=self.body)
-    def test_management_readonly(self):
+    def test_management_can_edit(self):
         self.user=SimpleNamespace(eid=176,app_role='MANAGEMENT_ADMIN')
         with patch.object(data_api,'request_unnumbered_project_metrics',return_value={'canEdit':False}) as relay:
             self.assertEqual(self.client.get(self.path).status_code,200);relay.assert_called_once_with(actor_eid=176,setup_id=SID);relay.reset_mock()
-            self.assertEqual(self.client.patch(self.path,json=self.body,headers=self.hdr).status_code,403);relay.assert_not_called()
+            self.assertEqual(self.client.patch(self.path,json=self.body,headers=self.hdr).status_code,200);relay.assert_called_once_with(actor_eid=176,setup_id=SID,body=self.body)
     def test_bad_fields_and_origin(self):
         with patch.object(data_api,'request_unnumbered_project_metrics') as relay:
             self.assertEqual(self.client.patch(self.path,json=self.body).status_code,403)

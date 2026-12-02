@@ -38,3 +38,7 @@ class StaffingSaveRequest(BaseModel):
         elif any(v is None for v in inputs) or self.endDate < self.startDate:
             raise ValueError('employee and valid explicit dates required')
         return self
+
+
+class NumberedStaffingSaveRequest(StaffingSaveRequest):
+    expectedSnapshot: Annotated[str, Field(strict=True, pattern=r'^[0-9A-F]{64}$')]

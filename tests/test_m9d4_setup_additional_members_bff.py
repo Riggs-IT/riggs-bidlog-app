@@ -23,11 +23,11 @@ class Tests(unittest.TestCase):
             r=self.client.get(self.path,headers={'X-Riggs-User-EID':'176'});self.assertEqual(r.status_code,200)
             self.assertEqual(bridge.call_args.args,('GET',None,2021));self.assertEqual(bridge.call_args.kwargs,dict(setup_id=SID))
             r=self.client.put(self.path,json=BODY,headers={'X-Riggs-Setup-Write':'1'});self.assertEqual(r.status_code,200);self.assertEqual(bridge.call_args.args,('PUT',None,2021,BODY))
-    def test_management_read_only_and_viewer_denied(self):
+    def test_management_edit_and_viewer_denied(self):
         self.app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(eid=176,app_role='MANAGEMENT_ADMIN')
         with patch.object(routes,'_roster_bridge',return_value={}) as bridge:
             self.assertEqual(self.client.get(self.path).status_code,200);self.assertEqual(bridge.call_args.args,('GET',None,176))
-            bridge.reset_mock();self.assertEqual(self.client.put(self.path,json=BODY,headers={'X-Riggs-Setup-Write':'1'}).status_code,403);bridge.assert_not_called()
+            bridge.reset_mock();self.assertEqual(self.client.put(self.path,json=BODY,headers={'X-Riggs-Setup-Write':'1'}).status_code,200);self.assertEqual(bridge.call_args.args,('PUT',None,176,BODY))
         self.app.dependency_overrides[get_current_user]=lambda:SimpleNamespace(eid=99,app_role='VIEWER')
         self.assertEqual(self.client.get(self.path).status_code,403)
     def test_origin_and_payload_rejected(self):
@@ -43,7 +43,7 @@ class Tests(unittest.TestCase):
             client.request.return_value=httpx.Response(200,json=payload)
             self.assertEqual(roster._bridge('GET',None,176,setup_id=SID),payload)
             self.assertEqual(client.request.call_args.args,('GET',f'/v1/project-setups/jis/{SID}/additional-members'))
-            for override in [dict(canEdit=True),dict(canDistribute=True),dict(jobListId=55),dict(setupId='bad'),dict(externalWrites=1)]:
+            for override in [dict(canEdit=1),dict(canDistribute=True),dict(jobListId=55),dict(setupId='bad'),dict(externalWrites=1)]:
                 client.request.return_value=httpx.Response(200,json=payload|override)
                 with self.assertRaises(HTTPException) as err:roster._bridge('GET',None,176,setup_id=SID)
                 self.assertEqual(err.exception.status_code,502)

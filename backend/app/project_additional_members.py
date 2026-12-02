@@ -1,4 +1,4 @@
-"""ADMIN-only Bid Log BFF for AP4F3E SQL project Additional Members.
+"""Ordinary project editor Bid Log BFF for AP4F3E SQL project Additional Members.
 
 Browser never submits actor EID or SQL parameters. We use the same Data API
 HTTP client and session/identity guard as existing Project Setup authoring.
@@ -14,7 +14,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from . import data_api
-from .project_setup_authoring import _admin, _same_origin_json, SafeValidationRoute
+from .project_setup_authoring import _same_origin_json, SafeValidationRoute
+from .project_setup_reviewers import active_project_editor
 from .auth import CurrentUser
 
 router = APIRouter(prefix="/api/active-projects", route_class=SafeValidationRoute)
@@ -50,6 +51,8 @@ def _bridge(method: str, job_list_id: int | None, actor_eid: int, body: dict | N
             *, setup_id: UUID | None = None) -> dict:
     if type(actor_eid) is not int or actor_eid <= 0:
         raise HTTPException(401, "missing_authenticated_user")
+    if job_list_id == 24:
+        raise HTTPException(404, "project_additional_members_job_not_found")
     if setup_id is not None and job_list_id is not None:
         raise HTTPException(422, "project_additional_members_invalid_request")
     url = (f"/v1/project-setups/jis/{setup_id}/additional-members" if setup_id is not None
@@ -80,7 +83,7 @@ def _bridge(method: str, job_list_id: int | None, actor_eid: int, body: dict | N
         raise HTTPException(502, "project_additional_members_invalid_response")
     if method == "GET":
         if setup_id is not None and (type(value.get("canEdit")) is not bool
-                or (value["canEdit"] and actor_eid != 2021) or value.get("canDistribute") is not False):
+                or value.get("canDistribute") is not False):
             raise HTTPException(502, "project_additional_members_invalid_response")
         if (type(value.get("rosterRevision")) is not int or value["rosterRevision"] < 0
                 or not isinstance(value.get("members"), list)
@@ -98,13 +101,13 @@ def _bridge(method: str, job_list_id: int | None, actor_eid: int, body: dict | N
 
 @router.get("/{job_list_id}/additional-members")
 def get_roster(job_list_id: int = Path(ge=1, le=2147483647),
-               current_user: CurrentUser = Depends(_admin)):
+               current_user: CurrentUser = Depends(active_project_editor)):
     return JSONResponse(_bridge("GET", job_list_id, current_user.eid),
                         headers={"Cache-Control": "private, no-store"})
 
 
 @router.put("/{job_list_id}/additional-members", dependencies=[Depends(_same_origin_json)])
 def save_roster(body: ReplaceMembers, job_list_id: int = Path(ge=1, le=2147483647),
-                current_user: CurrentUser = Depends(_admin)):
+                current_user: CurrentUser = Depends(active_project_editor)):
     return JSONResponse(_bridge("PUT", job_list_id, current_user.eid, body.model_dump(mode="json")),
                         headers={"Cache-Control": "private, no-store"})

@@ -40,5 +40,5 @@ test('save notifications reuse ActionToast and retain receipt/uncertain guards',
  assert.match(source,/expectedVersion:detail.entryVersion/);
  assert.match(source,/accepted.entryVersion!==/);
  assert.match(source,/useGcReference\(inspector\)/);
- assert.match(source,/requestSetup\('\/api\/project-setups\/authoring\/form206'/);
+ assert.match(source,/requestSetup\('\/api\/project-setups\/authoring\/form206\?projectEditor=true'/);
 });

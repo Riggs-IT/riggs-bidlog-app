@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {splitNumberedDuration,acceptNumberedDuration} from '../src/numberedDuration.mjs';
+const detail={jobListId:777,jobNumber:'30001',cognitoEntryId:1201,entryVersion:4,fields:[{key:'estimatedDurationMonths',value:8,editable:true},{key:'scope',value:'test',editable:true}],durationAuthority:{mode:'SQL',value:8,expectedForecastRowVersion:'000000000000000A'},writeEnabled:true};
+const plan=splitNumberedDuration(detail,{estimatedDurationMonths:10,scope:'new'});
+const receipt={status:'ok',action:'duration_updated',jobListId:777,jobNumber:'30001',cognitoEntryId:1201,estimatedDurationMonths:10,forecastRowVersion:'000000000000000B',queuedSync:['COGNITO','SHAREPOINT']};
+test('legacy provider route remains unchanged until explicit SQL authority',()=>{const legacy={...detail};delete legacy.durationAuthority;assert.deepEqual(splitNumberedDuration(legacy,{estimatedDurationMonths:10}),{provider:{estimatedDurationMonths:10},duration:null});});
+test('SQL duration command never sends other fields or a provider version',()=>{assert.deepEqual(plan.provider,{scope:'new'});assert.deepEqual(plan.duration,{action:'duration',expectedEntryId:1201,expectedJobNumber:'30001',expectedDurationMonths:8,expectedForecastRowVersion:'000000000000000A',estimatedDurationMonths:10});});
+test('invalid or unavailable SQL version fails closed',()=>{assert.throws(()=>splitNumberedDuration({...detail,durationAuthority:{...detail.durationAuthority,expectedForecastRowVersion:null}},{estimatedDurationMonths:10}));assert.throws(()=>splitNumberedDuration(detail,{estimatedDurationMonths:0}));});
+test('SQL receipt preserves provider version and marks queued sync',()=>{const out=acceptNumberedDuration(detail,plan.duration,receipt);assert.equal(out.entryVersion,4);assert.equal(out.fields[0].value,10);assert.equal(out.holdReason,'SYNC_PENDING');assert.equal(out.writeEnabled,false);});
+test('bad identity, stale token and incomplete queues fail receipt',()=>{for(const bad of [{jobListId:778},{cognitoEntryId:1202},{forecastRowVersion:'000000000000000A'},{queuedSync:['COGNITO']},{estimatedDurationMonths:11}])assert.throws(()=>acceptNumberedDuration(detail,plan.duration,{...receipt,...bad}));});

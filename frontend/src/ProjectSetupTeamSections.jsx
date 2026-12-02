@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import ProjectSetupIdentityPicker from './ProjectSetupIdentityPicker.jsx';
@@ -32,7 +33,7 @@ export function TeamDialog({title,description,onClose,children,actions,eyebrow="
     return ()=>previous?.focus?.();
   },[]);
   return createPortal(<div className="setup-team-overlay" role="presentation"
-    onMouseDown={event=>{if(event.target===event.currentTarget) onClose();}}
+    {...modalBackdropProps(onClose)}
     onKeyDownCapture={event=>{
       if(event.key==='Escape') {event.preventDefault();event.stopPropagation();onClose();}
       else if(event.key==='Tab') {

@@ -2,91 +2,70 @@ import {useEffect,useId,useMemo,useRef,useState} from 'react';
 import {canonicalDirectory,nameKey} from './gcReference.js';
 import ProjectSetupIdentityPicker from './ProjectSetupIdentityPicker.jsx';
 import {TeamChip, TeamDialog} from './ProjectSetupTeamSections.jsx';
+import {present,officeName,officeSelection,contactChanges} from './activeProjectTeamModel.mjs';
 
-const OFFICE_ROLES = [
-  {field:'pmITUserId', role:'PM', label:'Project Manager'},
-  {field:'apmITUserId', role:'APM', label:'Assistant PM'},
-  {field:'peITUserId', role:'PE', label:'Project Engineer'},
-];
-
-// This edits only the existing Active Project office-role fields. Field
-// staffing and SQL Additional Members keep their independent authorized writes.
-export function ActiveProjectOfficeTeam({values,people=[],onChange,disabled=false}) {
-  const [editor,setEditor] = useState(null);
-  const [remove,setRemove] = useState(null);
-  const [replace,setReplace] = useState(null);
-  const directory = useMemo(() => OFFICE_ROLES.reduce((map,role) => {
-    map[role.role] = people.filter(person => String(person?.projectRole||'').toUpperCase() === role.role)
-      .map(person => ({id:String(person.sharePointId),label:person.displayName}))
-      .filter(person => person.id && person.label);
-    return map;
-  }, {}),[people]);
-  const rows = OFFICE_ROLES.flatMap(role => {
-    const value=values?.[role.field];
-    if(value===undefined || value===null || value==='') return [];
-    const choice=directory[role.role].find(person => person.id===String(value));
-    return [{...role,id:String(value),name:choice?.label||`Unverified ID ${value}`}];
-  });
-  function commit(role,id) {
-    if(!role || id===null || id===undefined || id==='') return;
-    const current=values?.[role.field];
-    if(current!==undefined && current!==null && current!=='' && String(current)!==String(id)) {
-      setReplace({role,id,prior:current});
-      setEditor(null);
-      return;
-    }
-    onChange(role.field,String(id));setEditor(null);
+// Both controllers supply typed, authorized descriptors. A modal never writes
+// to a provider, and never substitutes a string for a verified integer ID.
+export function ActiveProjectOfficeTeam({roles,onChange,disabled=false}) {
+  const [editor,setEditor]=useState(null),[confirm,setConfirm]=useState(null);
+  const choices=roles.filter(r=>r.canEdit&&r.options.length);
+  const rows=roles.filter(r=>present(r.value)||present(r.currentLabel));
+  const selected=roles.find(r=>r.key===editor?.key);
+  const selection=selected&&officeSelection(selected,editor?.id);
+  function commit(r,id){
+    const result=officeSelection(r,id);
+    if(disabled||!result.ok)return;
+    onChange(r.key,result.value);setEditor(null);setConfirm(null);
   }
+  function stage(){
+    if(!selected||!selection?.ok||disabled)return;
+    if(present(selected.value)&&String(selected.value)!==String(editor.id)){
+      setConfirm({key:selected.key,id:editor.id,prior:selected.value});setEditor(null);
+    }else commit(selected,editor.id);
+  }
+  const confirmRole=roles.find(r=>r.key===confirm?.key);
   return <div className="setup-team-section" aria-label="Riggs Team">
-    <div className="setup-team-toolbar">
-      <button type="button" className="secondary-button" disabled={disabled||!people.length}
-        onClick={()=>setEditor({role:OFFICE_ROLES[0],id:null})}>+ Add Riggs person</button>
-    </div>
+    {roles.some(r=>r.canEdit)&&<div className="setup-team-toolbar"><button type="button" className="secondary-button" disabled={disabled||!choices.length} onClick={()=>setEditor({key:choices[0].key,id:null,adding:true})}>+ Add Riggs person</button></div>}
     <div className="setup-team-chips">
-      {!rows.length && <p className="setup-team-empty">No office team assigned.</p>}
-      {rows.map(row=><TeamChip key={row.field} label={row.name} role={row.label} disabled={disabled}
-        onEdit={()=>setEditor({role:OFFICE_ROLES.find(role=>role.field===row.field),id:row.id})}
-        onRemove={()=>setRemove(row)}/>)}
+      {!rows.length&&<p className="setup-team-empty">No office team assigned.</p>}
+      {rows.map(r=><TeamChip key={r.key} label={officeName(r)} role={r.label} disabled={disabled||!r.canEdit||!r.options.length}
+        onEdit={()=>setEditor({key:r.key,id:r.value,adding:false})}
+        onRemove={r.canEdit&&r.canClear&&present(r.value)?()=>setConfirm({key:r.key,id:null,prior:r.value}):undefined}/>)}
     </div>
-    {editor && <TeamDialog eyebrow="ACTIVE PROJECT" picker
-      title={editor.id===null?'Add Riggs person':'Edit Riggs person'} onClose={()=>setEditor(null)}
-      actions={<><button type="button" className="secondary-button" onClick={()=>setEditor(null)}>Cancel</button>
-        <button type="button" className="primary-button" disabled={editor.id===null || !directory[editor.role.role].some(person=>person.id===String(editor.id))}
-          onClick={()=>commit(editor.role,editor.id)}>Add to changes</button></>}>
+    {editor&&selected&&<TeamDialog eyebrow="ACTIVE PROJECT" picker title={editor.adding?'Add Riggs person':'Edit Riggs person'} onClose={()=>setEditor(null)}
+      actions={<><button type="button" className="secondary-button" onClick={()=>setEditor(null)}>Cancel</button><button type="button" className="primary-button" disabled={disabled||!selection?.ok||editor.id==null} onClick={stage}>Add to changes</button></>}>
       <div className="setup-team-grid setup-team-riggs-grid">
-        <label>Role<select value={editor.role.field} onChange={event=>setEditor({role:OFFICE_ROLES.find(role=>role.field===event.target.value),id:null})}>
-          {OFFICE_ROLES.map(role=><option key={role.field} value={role.field}>{role.label}</option>)}</select></label>
-        <ProjectSetupIdentityPicker label="Riggs person" value={editor.id} options={directory[editor.role.role]}
-          disabled={disabled} onChange={id=>setEditor(current=>({...current,id}))}/>
+        <label>Role<select disabled={disabled||!editor.adding} value={selected.key} onChange={e=>setEditor({key:e.target.value,id:null,adding:true})}>
+          {(editor.adding?choices:[selected]).map(r=><option key={r.key} value={r.key}>{r.label}</option>)}
+        </select></label>
+        <ProjectSetupIdentityPicker label="Riggs person" value={editor.id} options={selected.options} allowClear={false} disabled={disabled||!selected.canEdit} currentLabel={editor.id===selected.value?officeName(selected):''} onChange={id=>setEditor(old=>({...old,id}))}/>
       </div>
     </TeamDialog>}
-    {remove && <TeamDialog eyebrow="ACTIVE PROJECT" title="Remove Riggs team assignment?"
-      description={`Remove ${remove.name} from ${remove.label}?`}
-      onClose={()=>setRemove(null)} actions={<>
-        <button type="button" className="secondary-button" onClick={()=>setRemove(null)}>Cancel</button>
-        <button type="button" className="setup-team-danger-button" onClick={()=>{onChange(remove.field,'');setRemove(null);}}>Confirm removal</button>
-      </>}><p className="setup-team-removal-note">This changes the project draft only. Use Save Changes to persist it.</p></TeamDialog>}
-    {replace && <TeamDialog eyebrow="ACTIVE PROJECT" title="Replace Riggs team assignment?"
-      description={`Replace the current ${replace.role.label}?`}
-      onClose={()=>setReplace(null)} actions={<>
-        <button type="button" className="secondary-button" onClick={()=>setReplace(null)}>Cancel</button>
-        <button type="button" className="primary-button" onClick={()=>{
-          onChange(replace.role.field,String(replace.id));setReplace(null);
-        }}>Confirm replacement</button>
-      </>}><p className="setup-team-removal-note">This uses the existing typed project editor, not the field staffing or Additional Members API.</p></TeamDialog>}
+    {confirm&&confirmRole&&<TeamDialog eyebrow="ACTIVE PROJECT" title={confirm.id===null?'Remove Riggs team assignment?':'Replace Riggs team assignment?'} description={`${officeName(confirmRole)} · ${confirmRole.label}`} onClose={()=>setConfirm(null)} actions={<>
+      <button type="button" className="secondary-button" onClick={()=>setConfirm(null)}>Cancel</button><button type="button" className={confirm.id===null?'setup-team-danger-button':'primary-button'} disabled={disabled||confirmRole.value!==confirm.prior||!officeSelection(confirmRole,confirm.id).ok} onClick={()=>commit(confirmRole,confirm.id)}>Confirm {confirm.id===null?'removal':'replacement'}</button></>}><p className="setup-team-removal-note">This changes the project draft only. Use Save Changes to persist it.</p></TeamDialog>}
   </div>;
 }
 
 // One search control, not the old selected-chip + separate search bar. Active
 // Project's typed writer still saves the company NAME. Never infer or replace
 // an existing name without an explicit directory selection.
-export function ActiveProjectGcPicker({value='',options=[],loading=false,error=null,disabled=false,onChange,onRetry,previewing=false}) {
+export function ActiveProjectGcPicker({value='',options=[],lookupOptions=null,currentLabel='',loading=false,error=null,disabled=false,onChange,onRetry,previewing=false,allowClear=false}) {
   const root=useRef(null);
   const listId=useId();
   const [activeIndex,setActiveIndex]=useState(0);
   const [open,setOpen]=useState(false);
   const [query,setQuery]=useState('');
-  const directory=useMemo(()=>canonicalDirectory(options),[options]);
+  const lookup=Array.isArray(lookupOptions);
+  const directory=useMemo(()=>{
+    if(!lookup)return canonicalDirectory(options);
+    // Exact server-authorized Form140 IDs; never collapse distinct entries by name.
+    return {items:lookupOptions.map(option=>{
+      const row=options.find(r=>r.cognitoLookupId===option.id);
+      return {id:option.id,name:option.label,cityStateZip:row?.cityStateZip,streetAddress:row?.streetAddress};
+    })};
+  },[options,lookup,lookupOptions]);
+  const shown=lookup?(directory.items.find(item=>item.id===value)?.name||currentLabel||(present(value)?`Unverified ID ${value}`:'')):(value||'');
+  const choose=item=>{onChange(lookup?item.id:item.name);setOpen(false);};
   const matches=useMemo(()=>directory.items.filter(item=>nameKey([item.name,item.cityStateZip].join(' ')).includes(nameKey(query))).slice(0,65),[directory,query]);
   useEffect(()=>{
     const close=event=>{if(!root.current?.contains(event.target)) setOpen(false);};
@@ -95,7 +74,7 @@ export function ActiveProjectGcPicker({value='',options=[],loading=false,error=n
   return <div className="active-project-gc-combobox" ref={root}>
     <label className="bid-edit-field"><span>General Contractor</span>
       <input type="search" role="combobox" aria-label="Search General Contractor" aria-expanded={open}
-        value={open?query:(value||'')} disabled={disabled} aria-controls={listId}
+        value={open?query:shown} disabled={disabled} aria-controls={listId}
         aria-activedescendant={open&&matches[activeIndex]?`${listId}-option-${activeIndex}`:undefined}
         placeholder="Search general contractors…"
         onFocus={()=>{setOpen(true);setQuery('');}}
@@ -104,60 +83,52 @@ export function ActiveProjectGcPicker({value='',options=[],loading=false,error=n
           if(event.key==='Escape'){event.stopPropagation();setOpen(false);}
           if(event.key==='ArrowDown'){event.preventDefault();setActiveIndex(i=>Math.min(matches.length-1,i+1));}
           if(event.key==='ArrowUp'){event.preventDefault();setActiveIndex(i=>Math.max(0,i-1));}
-          if(event.key==='Enter' && open && matches[activeIndex] && !loading && !error){event.preventDefault();onChange(matches[activeIndex].name);setOpen(false);}
+          if(event.key==='Enter' && open && matches[activeIndex] && !loading && !error){event.preventDefault();choose(matches[activeIndex]);}
         }}/>
     </label>
     {open && !disabled && <div role="listbox" id={listId} className="active-project-gc-options" aria-label="Verified contractor choices">
       {loading && <p>Loading contractors…</p>}
       {error && <p role="alert">Directory unavailable. Saved GC unchanged. <button type="button" onClick={onRetry}>Retry</button></p>}
       {!loading && !error && matches.map((row,index)=><button key={row.id} id={`${listId}-option-${index}`} type="button" role="option" aria-selected={index===activeIndex}
-        onMouseEnter={()=>setActiveIndex(index)} onClick={()=>{onChange(row.name);setOpen(false);}}><strong>{row.name}</strong><small>{row.cityStateZip||row.streetAddress||'Verified directory company'}</small></button>)}
+        onMouseEnter={()=>setActiveIndex(index)} onClick={()=>{choose(row);}}><strong>{row.name}</strong><small>{row.cityStateZip||row.streetAddress||'Verified directory company'}</small></button>)}
       {!loading && !error && !matches.length && <p>No matching verified GC.</p>}
     </div>}
-    {value && !previewing && <small>Saved company: {value}</small>}
+    {lookup&&allowClear&&present(value)&&!disabled&&<button type="button" className="secondary-button" onClick={()=>onChange(null)}>Clear GC</button>}
+    {shown && !previewing && <small>Saved company: {shown}</small>}
   </div>;
 }
 
-// Existing active jobs expose only the old GC PM text writer. The additional
-// GC contact roster is not linked to real JobListIDs yet: do not pretend an
-// edit here writes the draft roster or the Cognito superintendent field.
-export function ActiveProjectGcTeam({pmName='',superName='',pmReference=null,onChange,disabled=false}) {
-  const [editor,setEditor] = useState(false);
-  const [remove,setRemove] = useState(false);
-  const [next,setNext] = useState('');
-  return <div className="setup-team-section" aria-label="General Contractor Team">
-    <div className="setup-team-toolbar">
-      <button type="button" className="secondary-button" disabled={disabled} onClick={()=>{setNext(pmName);setEditor(true);}}>
-        {pmName? 'Edit GC PM' : '+ Add GC PM'}
-      </button>
-    </div>
+// Two scalar compatibility contacts, not a new roster or provider write path.
+const CONTACT_LABELS={gcPmName:'Full name',gcSuperName:'Full name',gcPmOffice:'Office phone',gcPmMobile:'Mobile phone',gcSuperMobile:'Mobile phone',gcPmEmail:'Email',gcSuperEmail:'Email'};
+export function ActiveProjectGcTeam({contacts,onChange,disabled=false,complete=true}){
+  const [editor,setEditor]=useState(null),[remove,setRemove]=useState(null);
+  const hasContact=c=>c.fields.some(f=>present(f.value));
+  const editable=c=>c.fields.some(f=>f.canEdit);
+  const choices=contacts.filter(c=>editable(c));
+  const selected=contacts.find(c=>c.role===editor?.role);
+  const removal=contacts.find(c=>c.role===remove);
+  const draftFor=c=>Object.fromEntries(c.fields.map(f=>[f.key,f.value]));
+  function open(c,adding=false){setEditor({role:c.role,draft:draftFor(c),adding});}
+  function stage(){
+    if(disabled||!selected||!editable(selected))return;
+    const result=contactChanges(selected,editor.draft);
+    if(!result.ok)return;
+    onChange(result.changes);setEditor(null);
+  }
+  return <div className="setup-team-section" aria-label="GC Team">
+    {!!choices.length&&<div className="setup-team-toolbar"><button type="button" className="secondary-button" disabled={disabled} onClick={()=>open(choices.find(c=>!hasContact(c))??choices[0],true)}>+ Add GC Team member</button></div>}
     <div className="setup-team-chips">
-      {pmName && <TeamChip label={pmName} role="GC Project Manager" disabled={disabled}
-        onEdit={()=>{setNext(pmName);setEditor(true);}} onRemove={()=>setRemove(true)}/>}
-      {superName && <div className="setup-team-readonly-chip" title="View only">
-        <span className="setup-team-avatar" aria-hidden="true">GC</span>
-        <span className="setup-team-chip-info"><strong>{superName}</strong><small>GC Superintendent · JIS</small></span>
-      </div>}
-      {!pmName && !superName && <p className="setup-team-empty">No GC contacts.</p>}
+      {!contacts.some(hasContact)&&<p className="setup-team-empty">{complete?'No GC contacts.':'Contact details unavailable.'}</p>}
+      {contacts.filter(hasContact).map(c=><TeamChip key={c.role} label={String(c.fields[0].value||'').trim()||'Unnamed GC contact'} role={c.label} disabled={disabled} onEdit={()=>open(c)} onRemove={complete&&editable(c)&&contactChanges(c,{}, {remove:true}).ok?()=>setRemove(c.role):undefined}/>)}
     </div>
-    {editor && <TeamDialog eyebrow="ACTIVE PROJECT" title="GC Project Manager" onClose={()=>setEditor(false)}
-      actions={<><button type="button" className="secondary-button" onClick={()=>setEditor(false)}>Cancel</button>
-        <button type="button" className="primary-button" onClick={()=>{onChange('gcpm',next);setEditor(false);}}>Add to changes</button></>}>
+    {editor&&selected&&<TeamDialog eyebrow="ACTIVE PROJECT" title={editor.adding?'Add GC Team member':selected.label} onClose={()=>setEditor(null)} actions={<>
+      <button type="button" className="secondary-button" onClick={()=>setEditor(null)}>{editable(selected)?'Cancel':'Done'}</button>
+      {editable(selected)&&<button type="button" className="primary-button" disabled={disabled||!contactChanges(selected,editor.draft).ok} onClick={stage}>Add to changes</button>}</>}>
       <div className="setup-team-grid active-gc-contact-modal-grid">
-        <label>Full name<input value={next} maxLength={100} onChange={event=>setNext(event.target.value)}/></label>
-        <label>Office phone<input type="tel" value={pmReference?.gcpmOffice||''} disabled readOnly/></label>
-        <label>Mobile phone<input type="tel" value={pmReference?.gcpmMobile||''} disabled readOnly/></label>
-        <label>Email<input type="email" value={pmReference?.gcpmEmail||''} disabled readOnly/></label>
-        <label>Date added<input type="date" disabled readOnly value="" placeholder="Not yet tracked"/></label>
-        <label>Date removed<input type="date" disabled readOnly value="" placeholder="Not yet tracked"/></label>
-      </div>
-      <small className="setup-team-removal-note">Only the name is editable.</small>
+        <label>Role<select value={selected.role} disabled={disabled||!editor.adding} onChange={e=>open(choices.find(c=>c.role===e.target.value),true)}>{(editor.adding?choices:[selected]).map(c=><option key={c.role} value={c.role}>{c.label}</option>)}</select></label>
+        {selected.fields.map(f=><label key={f.key}>{CONTACT_LABELS[f.key]}<input type={f.key.endsWith('Email')?'email':f.key.endsWith('Name')?'text':'tel'} value={editor.draft[f.key]??''} disabled={disabled||!f.canEdit} onChange={e=>setEditor(old=>({...old,draft:{...old.draft,[f.key]:e.target.value}}))}/></label>)}
+      </div><p className="setup-team-removal-note">Contact details are staged until Save Changes.</p>
     </TeamDialog>}
-    {remove && <TeamDialog eyebrow="ACTIVE PROJECT" title="Remove GC PM?"
-      description="Clear the current GC Project Manager text on this Active Project?"
-      onClose={()=>setRemove(false)} actions={<>
-        <button type="button" className="secondary-button" onClick={()=>setRemove(false)}>Cancel</button>
-        <button type="button" className="setup-team-danger-button" onClick={()=>{onChange('gcpm','');setRemove(false);}}>Confirm removal</button>
-      </>}><p className="setup-team-removal-note">The GC company remains unchanged.</p></TeamDialog>}
+    {removal&&<TeamDialog eyebrow="ACTIVE PROJECT" title={`Remove ${removal.label}?`} onClose={()=>setRemove(null)} actions={<><button type="button" className="secondary-button" onClick={()=>setRemove(null)}>Cancel</button><button type="button" className="setup-team-danger-button" disabled={disabled||!complete||!contactChanges(removal,{}, {remove:true}).ok} onClick={()=>{const result=contactChanges(removal,{}, {remove:true});if(complete&&!disabled&&result.ok){onChange(result.changes);setRemove(null);}}}>Confirm removal</button></>}><p className="setup-team-removal-note">This clears the supported contact fields in the draft only.</p></TeamDialog>}
   </div>;
 }

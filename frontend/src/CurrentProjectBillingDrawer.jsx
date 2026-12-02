@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import ScheduleReviewFlag from './ScheduleReviewFlag.jsx';
 import ForecastBalanceFlag from './ForecastBalanceFlag.jsx';
 import BalanceReviewSummary from './BalanceReviewSummary.jsx';
@@ -438,16 +439,7 @@ export default function CurrentProjectBillingDrawer({
     <div
       className="billing-drawer-backdrop"
       role="presentation"
-      onMouseDown={
-        event => {
-          if (
-            event.target
-            === event.currentTarget
-          ) {
-            onClose();
-          }
-        }
-      }
+      {...modalBackdropProps(onClose)}
     >
       <aside
         className="billing-drawer"

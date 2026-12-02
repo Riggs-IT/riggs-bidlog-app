@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import {cloneElement,useEffect,useId,useRef,useState} from 'react';
 import {saveTeamRosters,teamSummary} from './projectTeamSave.mjs';
 import './ProjectFieldTeam.css';
@@ -65,7 +66,7 @@ export default function ProjectTeamPopup({projectName, internalAvailable, canEdi
       <button ref={opener} type="button" className="secondary-button" disabled={blocked||saving}
         aria-haspopup="dialog" onClick={open}>{canEdit?'Edit Team':'View Team'}</button>
     </div>
-    <dialog ref={dialog} className="field-team-dialog project-team-dialog" aria-labelledby={titleId}
+    <dialog ref={dialog} className="field-team-dialog project-team-dialog" aria-labelledby={titleId} {...modalBackdropProps(close,{native:true,disabled:saving})}
       onCancel={event=>{event.preventDefault();close();}}
       onKeyDown={event=>{if(event.key==='Escape'){event.stopPropagation();if(!event.defaultPrevented){event.preventDefault();close();}}}}>
       <header className="field-team-dialog-header">

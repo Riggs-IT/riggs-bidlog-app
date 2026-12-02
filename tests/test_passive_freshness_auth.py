@@ -36,7 +36,7 @@ class PassiveFreshnessAuthTests(unittest.TestCase):
             if request.query_params.get('extra'):response.set_cookie('other','kept')
             if request.query_params.get('mutate'):request.session['changed']='test'
             return response
-        for p in [PATH,'/api/projected-billings/current-projects/primary-projection','/api/projected-billings/current-projects/monthly','/api/projected-billings/dashboard-cache/status','/api/projected-billings/active-bids/dashboard','/api/pm-forecast/portfolio-balance',
+        for p in [PATH,'/api/project-setups/jis/numbered/777/atomic/status','/api/projected-billings/current-projects/primary-projection','/api/projected-billings/current-projects/monthly','/api/projected-billings/dashboard-cache/status','/api/projected-billings/active-bids/dashboard','/api/pm-forecast/portfolio-balance',
                   '/api/pm-forecast/attention','/api/pm-forecast/schedule-review','/api/pm-forecast/schedule-review/attention','/api/originating-bid/attention','/api/current-projects/24/pm-forecast','/api/current-projects/24/pm-forecast/history',
                   '/api/current-projects/24/pm-forecast/history/1','/api/current-projects/24/pm-forecast/policy',
                   '/api/bid-log/active','/api/bid-log/outcomes',
@@ -49,6 +49,17 @@ class PassiveFreshnessAuthTests(unittest.TestCase):
             self.app.add_api_route(p,endpoint,methods=['GET','POST','PUT'])
         self.client=TestClient(self.app);self.addCleanup(self.client.close)
         self.client.get('/seed')
+    def test_atomic_status_passive_only_with_get_and_header(self):
+        path='/api/project-setups/jis/numbered/777/atomic/status'
+        r=self.client.get(path,headers=HEADER)
+        self.assertEqual(r.status_code,200)
+        self.assertEqual(r.json()['last_activity_at'],1000)
+        self.assertNotIn('set-cookie',r.headers)
+        r=self.client.post(path,headers=HEADER)
+        self.assertEqual(r.json()['last_activity_at'],1100)
+        self.client.get('/seed')
+        r=self.client.get(path)
+        self.assertEqual(r.json()['last_activity_at'],1100)
     def test_passive_preserves_activity(self):
         r=self.client.get(PATH,headers=HEADER);self.assertEqual(r.status_code,200);self.assertEqual(r.json()['last_activity_at'],1000);self.resolve.assert_called_once()
     def test_primary_projection_read_is_passive_with_fresh_flag(self):

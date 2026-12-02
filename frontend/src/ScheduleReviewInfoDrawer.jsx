@@ -1,3 +1,4 @@
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import React, {useEffect} from 'react';
 import {scheduleReviewText} from './scheduleReview.js';
 
@@ -12,7 +13,7 @@ export default function ScheduleReviewInfoDrawer({review, onClose}) {
   }, [review, onClose]);
   if (!review) return null;
   return <div className="billing-drawer-backdrop" role="presentation"
-    onMouseDown={event => {if (event.target === event.currentTarget) onClose();}}>
+    {...modalBackdropProps(onClose)}>
     <aside className="billing-drawer schedule-review-info-drawer" role="dialog"
       aria-modal="true" aria-labelledby="schedule-review-info-title">
       <header className="billing-drawer-header">

@@ -22,7 +22,7 @@ test('submittal buttons toggle provider choices in stable order, including inten
   assert.deepEqual(initial,['3D Model']);assert.deepEqual(toggleSubmittal(choices,initial,'3D Model'),[]);
   assert.deepEqual(toggleSubmittal(choices,initial,'fake'),initial);
   assert.deepEqual(toggleSubmittal(choices,['old historical'],'old historical'),[]);
-  const editor=read('UnnumberedProjectEditor.jsx');assert.doesNotMatch(editor,/<select multiple/);assert.match(editor,/<ProjectSubmittals choices=\{field.choices\}/);
+  const editor=read('ProjectEditorField.jsx');assert.doesNotMatch(editor,/<select multiple/);assert.match(editor,/<ProjectSubmittals choices=\{field.choices\}/);
   assert.match(read('ProjectSubmittals.jsx'),/aria-pressed=\{selected.includes\(choice\)\}/);
 });
 test('contract toggle sends boolean false and true, no write for unchanged or preview',()=>{
@@ -38,7 +38,7 @@ test('management preview shares visible editor, not authoring capability',()=>{
   const manager={eid:176,appRole:'MANAGEMENT_ADMIN',canReviewProjectSetup:true,canEditProjectSetup:false};
   assert.equal(mayInspectSetup(manager),true);assert.equal(mayAuthor(manager),false);
   const workspace=read('ActiveProjectsWorkspace.jsx'),editor=read('UnnumberedProjectEditor.jsx'),drawer=read('ActiveProjectEditDrawer.jsx');
-  assert.match(workspace,/canReadCreatedProjects=mayInspectSetup\(user\)/);
+  assert.match(workspace,/canReadCreatedProjects=mayEditActiveProject\(user\)/);
   assert.match(editor,/canEdit=author&&detail\?\.writeEnabled===true/);
   for(const code of [editor,drawer])assert.match(code,/<ProjectQuantitiesLayout/);
   assert.match(read('ProjectQuantitiesLayout.jsx'),/active-project-admin-buildings-pair/);

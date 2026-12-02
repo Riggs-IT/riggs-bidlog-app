@@ -358,7 +358,7 @@ export function createProjectEditor({ jobListId, canEdit, fetcher = (...args) =>
       await Promise.all([load('project'), ...(generalEnabled ? [load('general')] : [])]);
     },
     dispose() { active = false; epoch += 1; controllers.forEach(c => c.abort()); controllers.clear(); },
-    load, save,
+    load, save, validateDraft: validate,
     edit(section, field, value) {
       if (!active || !canEdit || state.saving || !state[section].draft) return;
       if (section === 'general' && !state.general.snapshot?.writeEnabled) return;

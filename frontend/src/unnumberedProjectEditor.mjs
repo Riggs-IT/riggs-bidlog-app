@@ -1,4 +1,6 @@
 import {validId} from './projectSetupAuthoring.mjs';
+import {validateCoreDetail,usesCoreDelta,CORE_KEYS} from './numberedCoreAuthority.mjs';
+import {validateSupplementalDetail,isHistoricalSupplementalLookup} from './numberedSupplementalAuthority.mjs';
 export const GROUPS = [
   ['basics','PROJECT','Project basics'],['location','LOCATION','Location & schedule'],
   ['contract','CONTRACT','Contract & Administration'],['parties','PARTIES','Owner / Developer & General Contractor'],
@@ -36,8 +38,8 @@ export function validateJisDetail(body,setupId){
   return validateFields(body);
 }
 export function validateNumberedJisDetail(body,jobListId){
-  if(!record(body)||body.externalState!=='NUMBERED'||body.setupId!==null||body.jobListId!==Number(jobListId)||Number(jobListId)===24||body.jobNumber==='11111'||typeof body.jobNumber!=='string'||!body.jobNumber.trim()||body.revision!==1||!positive(body.entryVersion)||!positive(body.cognitoEntryId)||[966,1199].includes(body.cognitoEntryId)||typeof body.jobName!=='string'||typeof body.writeEnabled!=='boolean'||!Array.isArray(body.fields)||body.fields.length!==95)throw Error('Invalid numbered project identity');
-  return validateFields(body);
+  if(!record(body)||body.externalState!=='NUMBERED'||body.setupId!==null||body.jobListId!==Number(jobListId)||Number(jobListId)===24||body.jobNumber==='11111'||typeof body.jobNumber!=='string'||!body.jobNumber.trim()||body.revision!==1||!(positive(body.entryVersion)||(body.entryVersion===null&&body.providerDetails==='NOT_LOADED'&&body.coreAuthority?.mode==='SQL'&&body.supplementalAuthority?.mode==='SQL'))||!positive(body.cognitoEntryId)||[966,1195,1198,1199].includes(body.cognitoEntryId)||typeof body.jobName!=='string'||typeof body.writeEnabled!=='boolean'||!Array.isArray(body.fields)||body.fields.length!==95)throw Error('Invalid numbered project identity');
+  return validateSupplementalDetail(validateCoreDetail(validateFields(body)));
 }
 function validateFields(body){
   const keys=new Set(),groups=new Set(GROUPS.map(g=>g[0]));
@@ -46,12 +48,13 @@ function validateFields(body){
       !groups.has(f.section)||typeof f.label!=='string'||!kinds.has(f.kind)||typeof f.lane!=='string'||typeof f.mappedEdit!=='boolean'||
       typeof f.editable!=='boolean'||(f.allowClear!==undefined&&typeof f.allowClear!=='boolean')||(f.editable&&(!body.writeEnabled||!f.mappedEdit||!['ordinary','later','core','gcRoster','reference'].includes(f.lane)))||
       !Array.isArray(f.choices)||!f.choices.every(v=>typeof v==='string')||!Object.hasOwn(f,'value'))throw Error('Invalid project field');
+    if(f.valueAvailable!==undefined&&(typeof f.valueAvailable!=='boolean'||(!f.valueAvailable&&(f.editable||f.value!==null))))throw Error('Invalid field availability.');
     if(f.kind==='lookup'){
       const opts=f.options??[];
       if(!REFERENCE_FIELDS.has(f.key)||!Array.isArray(opts)||opts.length>10000||
         opts.some(o=>!record(o)||!validOptionId(f.key,o.id)||typeof o.label!=='string'||!o.label.trim()||o.label.length>255)||
         new Set(opts.map(o=>String(o.id))).size!==opts.length||
-        (f.selectionId!=null&&!opts.some(o=>o.id===f.selectionId))||
+        (f.selectionId!=null&&!opts.some(o=>o.id===f.selectionId)&&!(usesCoreDelta(body)&&CORE_KEYS.has(f.key)&&validOptionId(f.key,f.selectionId))&&!isHistoricalSupplementalLookup(body,f.key,f.selectionId))||
         (f.editable&&(!opts.length||f.lane!=='reference')))throw Error('Invalid project lookup');
     }
     keys.add(f.key);

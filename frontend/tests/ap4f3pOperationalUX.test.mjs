@@ -53,16 +53,18 @@ test('setup Back and drafts Projects navigation are not duplicated',()=>{
   assert.doesNotMatch(workspace,/<span className="project-setup-list-status">Set Up Drafts<\/span>/);
 });
 
-test('active project GC is one search control and GC PM edits only approved field',()=>{
+test('both states share GC search; GC contact edits remain in existing approved lanes',()=>{
   assert.match(active,/<ActiveProjectGcPicker/);
+  assert.match(get('UnnumberedProjectEditor.jsx'),/<ActiveProjectGcPicker/);
   assert.doesNotMatch(active,/<BidLogGeneralContractorSelect/);
   assert.match(team,/type="search" role="combobox"/);
-  assert.match(team,/pmReference\?\.gcpmOffice/);
-  assert.match(team,/pmReference\?\.gcpmMobile/);
-  assert.match(team,/pmReference\?\.gcpmEmail/);
-  assert.match(team,/onChange\('gcpm',next\)/);
-  assert.match(team,/disabled readOnly/);
-  assert.doesNotMatch(team,/onChange\('gcpmOffice'/);
+  assert.match(team,/onChange\(lookup\?item.id:item.name\)/);
+  assert.match(active,/gcPmOffice:'gcpmOffice'/);
+  assert.match(active,/gcPmMobile:'gcpmMobile'/);
+  assert.match(active,/gcPmEmail:'gcpmEmail'/);
+  assert.match(active,/updateField\('gcpm',gcPmName\)/);
+  assert.match(team,/disabled=\{disabled\|\|!f.canEdit\}/);
+  assert.doesNotMatch(team,/fetch\(|\/api\//);
 });
 
 test('compact reference retains useful design/contract fields without rendering legacy controls',()=>{

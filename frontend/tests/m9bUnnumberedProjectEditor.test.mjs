@@ -34,7 +34,8 @@ test('all 15 sections and 7 supplier rows are integrated into existing editor sh
   const source=readFileSync(new URL('../src/UnnumberedProjectEditor.jsx',import.meta.url),'utf8');
   const workspace=readFileSync(new URL('../src/ActiveProjectsWorkspace.jsx',import.meta.url),'utf8');
   assert.match(source,/<FloatingEditorShell/);assert.match(source,/<ActiveProjectSection/);
-  assert.match(source,/<ProjectSectionsToggle rootRef=\{root\}/);assert.match(source,/SUPPLIERS.map/);
+  assert.match(source,/<ActiveProjectHeaderControls rootRef=\{root\}/);assert.match(source,/<ActiveProjectReferenceSections/);
+  const shared=readFileSync(new URL('../src/ActiveProjectEditorSections.jsx',import.meta.url),'utf8');assert.match(shared,/SUPPLIERS.map/);
   assert.match(source,/expectedEntryId:detail.cognitoEntryId/);assert.match(source,/expectedVersion:detail.entryVersion/);
   assert.doesNotMatch(workspace,/UnnumberedProjectsPanel/);
   assert.match(workspace,/projectDirectoryRows\(activeDirectoryItems,completedItems,showCompleted\)/);
@@ -52,7 +53,7 @@ test('lookups use strict SQL identity and provider namespaces, never display nam
   d.fields.at(-1).options=[{id:'140-1',label:'Wrong namespace'}];assert.throws(()=>validateJisDetail(d,sid));
 });
 test('same identity picker as Project Setup; automatic fields use readouts',()=>{
-  const editor=readFileSync(new URL('../src/UnnumberedProjectEditor.jsx',import.meta.url),'utf8');
+  const editor=readFileSync(new URL('../src/ProjectEditorField.jsx',import.meta.url),'utf8');
   const numbered=readFileSync(new URL('../src/ActiveProjectCognitoSections.jsx',import.meta.url),'utf8');
   assert.match(editor,/<ProjectSetupIdentityPicker label=\{field.label\} value=\{value\}/);
   assert.match(editor,/options=\{field.options\|\|\[\]\}/);

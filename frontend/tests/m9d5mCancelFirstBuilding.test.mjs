@@ -36,7 +36,7 @@ test('saved final building, unknown data, readonly and unrelated fields cannot b
 });
 test('both editors wire cancellation to field-specific draft reset, not a save',()=>{
  const rows=read('ProjectBuildingRows.jsx');assert.match(rows,/rows.length<=1&&!canCancel/);assert.match(rows,/if\(rows.length===1\)\{if\(canCancel\)onCancel\(\);return;\}/);
- const pending=read('UnnumberedProjectEditor.jsx');assert.match(pending,/onCancel=\{canCancelEmptyBuildingDraft\(field\)\?onCancelBuildings:undefined\}/);assert.match(pending,/onCancelBuildings=\{\(\)=>cancelBuildingEdit\(field\)\}/);
+ const pending=read('UnnumberedProjectEditor.jsx');assert.match(read("ProjectEditorField.jsx"),/onCancel=\{canCancelEmptyBuildingDraft\(field\)\?onCancelBuildings:undefined\}/);assert.match(pending,/onCancelBuildings=\{\(\)=>cancelBuildingEdit\(field\)\}/);
  const numbered=read('ActiveProjectEditDrawer.jsx');assert.match(numbered,/onCancelBuildings=\{\(\)=>jis.cancelBuildingEdit\(field\)\}/);
- for(const src of [pending,read('useNumberedProjectJis.js')])assert.match(src,/function cancelBuildingEdit\(field\)\{if\(canEdit&&field.editable\)setValues\(old=>cancelEmptyBuildingDraft\(old,field\)\);\}/);
+ for(const src of [pending,read('useNumberedProjectJis.js')])assert.match(src,/function cancelBuildingEdit\(field\)\{if\(canEdit&&field.editable\)(?:\{editEpoch.current\+\+;)?setValues\(old=>cancelEmptyBuildingDraft\(old,field\)\);\}?\}/);
 });

@@ -58,10 +58,10 @@ test('popup retains both mounted panels and suppresses parent Escape, closing du
  assert.match(popup,/onCancel=\{event=>\{event.preventDefault\(\);close\(\);\}\}/);
  assert.match(popup,/beforeunload/);
 });
-test('numbered internal roster remains admin-only and pending roster retains pilot gates',()=>{
+test('numbered internal roster uses ordinary edit permission and pending roster retains pilot gates',()=>{
  const n=read('ActiveProjectEditDrawer.jsx'),u=read('UnnumberedProjectEditor.jsx');
- assert.match(n,/internalAvailable=\{role==='ADMIN'&&canEdit\}/);
- assert.match(n,/<ActiveProjectAdditionalMembers jobListId=\{jobListId\} canEdit=\{role==='ADMIN'&&canEdit\}/);
+ assert.match(n,/internalAvailable=\{canEdit\}/);
+ assert.match(n,/<ActiveProjectAdditionalMembers jobListId=\{jobListId\} canEdit=\{canEdit\}/);
  assert.match(u,/internalAvailable=\{inspector\}/);
  assert.match(u,/<ActiveProjectAdditionalMembers setupId=\{setupId\} canEdit=\{author\} canInspect=\{inspector\}/);
  assert.match(n,/const saving = [^;]*additionalSaving/);

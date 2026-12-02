@@ -4,7 +4,8 @@ from uuid import UUID
 import json
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, StrictInt, Field, model_validator
-from .project_setup_authoring import SafeValidationRoute, _reader, _admin, _same_origin_json, _respond
+from .project_setup_authoring import SafeValidationRoute, _same_origin_json, _respond
+from .project_setup_reviewers import active_project_editor
 from .auth import CurrentUser
 from . import data_api
 
@@ -25,15 +26,15 @@ class SaveRequest(BaseModel):
         return self
 
 @router.get('')
-def list_jis(user: CurrentUser = Depends(_reader)):
+def list_jis(user: CurrentUser = Depends(active_project_editor)):
     return _respond(lambda: data_api.request_unnumbered_project_editor(actor_eid=user.eid))
 
 @router.get('/{setup_id}')
-def get_jis(setup_id: UUID, user: CurrentUser = Depends(_reader), fresh: bool = False):
+def get_jis(setup_id: UUID, user: CurrentUser = Depends(active_project_editor), fresh: bool = False):
     return _respond(lambda: data_api.request_unnumbered_project_editor(actor_eid=user.eid, setup_id=setup_id, **({"fresh": True} if fresh else {})))
 
 @router.patch('/{setup_id}', dependencies=[Depends(_same_origin_json)])
-def save_jis(setup_id: UUID, body: SaveRequest, user: CurrentUser = Depends(_admin)):
+def save_jis(setup_id: UUID, body: SaveRequest, user: CurrentUser = Depends(active_project_editor)):
     return _respond(lambda: data_api.request_unnumbered_project_editor(actor_eid=user.eid, setup_id=setup_id,
                      body=body.model_dump(mode='json')))
 
@@ -58,11 +59,11 @@ class MetricsSaveRequest(BaseModel):
         return self
 
 @router.get('/{setup_id}/metrics')
-def get_setup_metrics(setup_id: UUID, user: CurrentUser = Depends(_reader)):
+def get_setup_metrics(setup_id: UUID, user: CurrentUser = Depends(active_project_editor)):
     return _respond(lambda: data_api.request_unnumbered_project_metrics(actor_eid=user.eid, setup_id=setup_id))
 
 @router.patch('/{setup_id}/metrics', dependencies=[Depends(_same_origin_json)])
-def save_setup_metrics(setup_id: UUID, body: MetricsSaveRequest, user: CurrentUser = Depends(_admin)):
+def save_setup_metrics(setup_id: UUID, body: MetricsSaveRequest, user: CurrentUser = Depends(active_project_editor)):
     return _respond(lambda: data_api.request_unnumbered_project_metrics(actor_eid=user.eid, setup_id=setup_id,
                      body=body.model_dump(mode='json',exclude_none=True)))
 
@@ -71,7 +72,7 @@ from typing import Literal
 from fastapi import Query
 
 @router.get('/field-team/availability')
-def field_team_availability(role: Literal['SUPER', 'FOREMAN'], user: CurrentUser = Depends(_reader),
+def field_team_availability(role: Literal['SUPER', 'FOREMAN'], user: CurrentUser = Depends(active_project_editor),
                             employeeEid: int | None = Query(default=None, gt=0, le=2147483647)):
     return _respond(lambda: data_api.request_field_team_availability(actor_eid=user.eid, role=role,
                                                                     employee_eid=employeeEid))
@@ -80,11 +81,11 @@ def field_team_availability(role: Literal['SUPER', 'FOREMAN'], user: CurrentUser
 from .setup_staffing_contract import StaffingSaveRequest
 
 @router.get('/{setup_id}/field-team/plans')
-def get_setup_staffing(setup_id: UUID, user: CurrentUser = Depends(_reader)):
+def get_setup_staffing(setup_id: UUID, user: CurrentUser = Depends(active_project_editor)):
     return _respond(lambda: data_api.request_setup_staffing(actor_eid=user.eid, setup_id=setup_id))
 
 @router.patch('/{setup_id}/field-team/plans', dependencies=[Depends(_same_origin_json)])
-def save_setup_staffing(setup_id: UUID, body: StaffingSaveRequest, user: CurrentUser = Depends(_admin)):
+def save_setup_staffing(setup_id: UUID, body: StaffingSaveRequest, user: CurrentUser = Depends(active_project_editor)):
     return _respond(lambda: data_api.request_setup_staffing(actor_eid=user.eid, setup_id=setup_id,
                      body=body.model_dump(mode='json', exclude_none=True)))
 
@@ -99,13 +100,13 @@ class SetupAdditionalMembersRequest(AdditionalMembersRequest):
 
 
 @router.get('/{setup_id}/additional-members')
-def get_setup_additional_members(setup_id: UUID, user: CurrentUser = Depends(_reader)):
+def get_setup_additional_members(setup_id: UUID, user: CurrentUser = Depends(active_project_editor)):
     return JSONResponse(_roster_bridge('GET', None, user.eid, setup_id=setup_id),
                         headers={'Cache-Control': 'private, no-store'})
 
 
 @router.put('/{setup_id}/additional-members', dependencies=[Depends(_same_origin_json)])
-def save_setup_additional_members(setup_id: UUID, body: SetupAdditionalMembersRequest, user: CurrentUser = Depends(_admin)):
+def save_setup_additional_members(setup_id: UUID, body: SetupAdditionalMembersRequest, user: CurrentUser = Depends(active_project_editor)):
     return JSONResponse(_roster_bridge('PUT', None, user.eid, body.model_dump(mode='json'), setup_id=setup_id),
                         headers={'Cache-Control': 'private, no-store'})
 
@@ -127,21 +128,43 @@ def numbered_writer(user: CurrentUser=Depends(get_current_user)):
 def get_numbered_jis(job_id: int,user: CurrentUser=Depends(numbered_reader),fresh: bool=False):
     return _respond(lambda:data_api.request_numbered_project_editor(actor_eid=user.eid,job_id=job_id,fresh=fresh))
 
-@router.patch('/numbered/{job_id}',dependencies=[Depends(_same_origin_json)])
-def save_numbered_jis(job_id: int,body: SaveRequest,user: CurrentUser=Depends(numbered_writer)):
-    return _respond(lambda:data_api.request_numbered_project_editor(actor_eid=user.eid,job_id=job_id,body=body.model_dump(mode='json')))
+class NumberedSaveRequest(SaveRequest):
+    expectedSupplementalRevision: Annotated[str, Field(strict=True,pattern=r'^[A-Fa-f0-9]{16}$')] | None = None
 
+
+@router.patch('/numbered/{job_id}',dependencies=[Depends(_same_origin_json)])
+def save_numbered_jis(job_id: int,body: NumberedSaveRequest,user: CurrentUser=Depends(numbered_writer)):
+    return _respond(lambda:data_api.request_numbered_project_editor(actor_eid=user.eid,job_id=job_id,body=body.model_dump(mode='json',exclude_none=True)))
+
+
+from .project_jis_atomic_contract import AtomicJisProxyRequest, AtomicJisRecoveryRequest
+
+@router.post('/numbered/{job_id}/atomic',dependencies=[Depends(_same_origin_json)])
+def save_numbered_atomic(job_id: int,body: AtomicJisProxyRequest,user: CurrentUser=Depends(numbered_writer)):
+    return _respond(lambda:data_api.request_numbered_atomic(actor_eid=user.eid,job_id=job_id,body=body.model_dump(mode='json')))
+
+@router.post('/numbered/{job_id}/atomic/receipt',dependencies=[Depends(_same_origin_json)])
+def get_numbered_atomic_receipt(job_id: int,body: AtomicJisProxyRequest,user: CurrentUser=Depends(numbered_writer)):
+    return _respond(lambda:data_api.request_numbered_atomic(actor_eid=user.eid,job_id=job_id,body=body.model_dump(mode='json'),receipt=True))
+
+@router.post('/numbered/{job_id}/atomic/recovery',dependencies=[Depends(_same_origin_json)])
+def recover_numbered_atomic_receipt(job_id: int,body: AtomicJisRecoveryRequest,user: CurrentUser=Depends(numbered_writer)):
+    return _respond(lambda:data_api.request_numbered_atomic_recovery(actor_eid=user.eid,job_id=job_id,body=body.model_dump(mode='json')))
+
+@router.get('/numbered/{job_id}/atomic/status')
+def get_numbered_atomic_status(job_id: int,user: CurrentUser=Depends(numbered_reader)):
+    return _respond(lambda:data_api.request_numbered_atomic(actor_eid=user.eid,job_id=job_id))
 
 from .project_external_team_contract import ExternalTeamSaveRequest
 
 
 @router.get('/{setup_id}/external-team')
-def get_setup_external_team(setup_id: UUID,user: CurrentUser=Depends(_reader)):
+def get_setup_external_team(setup_id: UUID,user: CurrentUser=Depends(active_project_editor)):
     return _respond(lambda:data_api.request_project_external_team(actor_eid=user.eid,setup_id=setup_id))
 
 
 @router.put('/{setup_id}/external-team',dependencies=[Depends(_same_origin_json)])
-def put_setup_external_team(setup_id: UUID,body: ExternalTeamSaveRequest,user: CurrentUser=Depends(_admin)):
+def put_setup_external_team(setup_id: UUID,body: ExternalTeamSaveRequest,user: CurrentUser=Depends(active_project_editor)):
     return _respond(lambda:data_api.request_project_external_team(actor_eid=user.eid,setup_id=setup_id,body=body.model_dump(mode='json')))
 
 
@@ -153,3 +176,19 @@ def get_numbered_external_team(job_id: int,user: CurrentUser=Depends(numbered_re
 @router.put('/numbered/{job_id}/external-team',dependencies=[Depends(_same_origin_json)])
 def put_numbered_external_team(job_id: int,body: ExternalTeamSaveRequest,user: CurrentUser=Depends(numbered_writer)):
     return _respond(lambda:data_api.request_project_external_team(actor_eid=user.eid,job_id=job_id,body=body.model_dump(mode='json')))
+
+
+from .setup_staffing_contract import NumberedStaffingSaveRequest
+
+
+@router.get('/numbered/{job_id}/field-team/plans')
+def get_numbered_staffing(job_id: int, user: CurrentUser=Depends(active_project_editor)):
+    if not 0 < job_id <= 2147483647 or job_id==24:raise HTTPException(404,'field_team_plan_not_found')
+    return _respond(lambda: data_api.request_setup_staffing(actor_eid=user.eid, job_id=job_id))
+
+
+@router.patch('/numbered/{job_id}/field-team/plans', dependencies=[Depends(_same_origin_json)])
+def save_numbered_staffing(job_id: int, body: NumberedStaffingSaveRequest, user: CurrentUser=Depends(active_project_editor)):
+    if not 0 < job_id <= 2147483647 or job_id==24:raise HTTPException(404,'field_team_plan_not_found')
+    return _respond(lambda: data_api.request_setup_staffing(actor_eid=user.eid, job_id=job_id,
+                     body=body.model_dump(mode='json', exclude_none=True)))

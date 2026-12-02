@@ -38,9 +38,11 @@ test('existing paired layout, global controls and full-width supplier table rema
   for (const id of ['suppliers','concrete','detailing','startup-closeout','services'])
     assert.match(sheet, new RegExp(`sectionId="${id}"`));
   assert.match(drawer, /headerActions=\{/);
-  assert.match(drawer, /<ProjectSectionsToggle rootRef=\{sectionsRef\}/);
+  const shared=read('ActiveProjectEditorSections.jsx');
+  assert.match(drawer, /<ActiveProjectHeaderControls rootRef=\{sectionsRef\}/);
+  assert.match(shared, /<ProjectSectionsToggle rootRef=\{rootRef\}/);
   assert.match(read('ProjectSectionsToggle.jsx'), /setProjectSectionsOpen\(rootRef.current,next\)/);
-  assert.match(drawer, /active-project-layout-pair active-project-teams-pair/);
+  assert.match(shared, /active-project-layout-pair active-project-teams-pair/);
   assert.match(sheet, /active-project-layout-pair active-project-reference-pair/);
   assert.ok(sheet.indexOf('sectionId="suppliers"') < sheet.indexOf('active-project-reference-pair'));
   assert.match(css, /active-project-layout-pair[^{}]*\{grid-template-columns:1fr\}/);

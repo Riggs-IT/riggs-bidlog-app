@@ -17,7 +17,7 @@ test('add remove and rename submit only name rows',()=>{
   for(const rows of [[],[{id:null,name:''}],Array.from({length:101},()=>({id:null,name:'X'}))])assert.throws(()=>buildJisChanges({fields},{buildingNames:rows}));
 });
 test('numbered read-only and unnumbered edit use the same ordinal row view',()=>{
-  assert.match(src('UnnumberedProjectEditor.jsx'),/<ProjectBuildingRows rows=\{value\}/);
+  assert.match(src('ProjectEditorField.jsx'),/<ProjectBuildingRows rows=\{value\}/);
   assert.match(src('ActiveProjectCognitoSections.jsx'),/<ProjectBuildingRows rows=\{buildings\}/);
   const rows=src('ProjectBuildingRows.jsx');
   assert.match(rows,/Building \{index\+1\}/);assert.match(rows,/rows.length.*buildings/);

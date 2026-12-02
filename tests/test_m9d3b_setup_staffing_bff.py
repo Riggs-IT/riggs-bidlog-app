@@ -19,10 +19,10 @@ class BFFTests(unittest.TestCase):
         body=command()
         with patch.object(data_api,'request_setup_staffing',return_value={'revision':1}) as relay:
             self.assertEqual(self.client.patch(self.path,json=body,headers=self.headers).status_code,200);relay.assert_called_once_with(actor_eid=2021,setup_id=SID,body=body)
-    def test_readonly_and_origin_checks(self):
+    def test_management_and_origin_checks(self):
         with patch.object(data_api,'request_setup_staffing',return_value={'canEdit':False}) as relay:
             self.user=SimpleNamespace(eid=176,app_role='MANAGEMENT_ADMIN');r=self.client.get(self.path);self.assertEqual(r.status_code,200);self.assertEqual(r.headers['cache-control'],'private, no-store');relay.assert_called_once_with(actor_eid=176,setup_id=SID);relay.reset_mock()
-            self.assertEqual(self.client.patch(self.path,json=command(),headers=self.headers).status_code,403);self.user=SimpleNamespace(eid=2021,app_role='ADMIN');self.assertEqual(self.client.patch(self.path,json=command()).status_code,403);self.assertEqual(self.client.patch(self.path,json=command(),headers=self.headers|{'Sec-Fetch-Site':'cross-site'}).status_code,403);relay.assert_not_called()
+            body=command();self.assertEqual(self.client.patch(self.path,json=body,headers=self.headers).status_code,200);relay.assert_called_once_with(actor_eid=176,setup_id=SID,body=body);relay.reset_mock();self.user=SimpleNamespace(eid=2021,app_role='ADMIN');self.assertEqual(self.client.patch(self.path,json=command()).status_code,403);self.assertEqual(self.client.patch(self.path,json=command(),headers=self.headers|{'Sec-Fetch-Site':'cross-site'}).status_code,403);relay.assert_not_called()
     def test_validation_and_conflicts(self):
         with patch.object(data_api,'request_setup_staffing',side_effect=data_api.DataAPIRequestRejected(409,'field_team_revision_conflict')) as relay:
             for override in [dict(actorEid=176),dict(jobListId=24),dict(startDate=None),dict(endDate='2027-01-01'),dict(expectedRevision=-1),dict(employeeEid=True)]:self.assertEqual(self.client.patch(self.path,json=command(**override),headers=self.headers).status_code,422)
@@ -37,6 +37,6 @@ class BFFTests(unittest.TestCase):
     def test_reject_wrong_readback(self):
         client=Mock();client.request.return_value=httpx.Response(200,json=dict(setupId=str(SID),revision=1,plans=[],canEdit=True))
         with patch.object(data_api,'_get_http_client',return_value=client),patch.object(data_api,'_request_headers',return_value={}):
-            with self.assertRaises(data_api.DataAPIInvalidResponse):data_api.request_setup_staffing(actor_eid=176,setup_id=SID)
+            self.assertTrue(data_api.request_setup_staffing(actor_eid=176,setup_id=SID)['canEdit'])
             body=command();client.request.return_value=httpx.Response(200,json=dict(setupId=str(SID),revision=1,operationId=str(uuid4()),scheduleId=113,replayed=False))
             with self.assertRaises(data_api.DataAPIInvalidResponse):data_api.request_setup_staffing(actor_eid=2021,setup_id=SID,body=body)

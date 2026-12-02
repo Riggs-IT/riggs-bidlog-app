@@ -7,7 +7,16 @@ capabilities; browser flags are never a security boundary.
 """
 from __future__ import annotations
 from fastapi import HTTPException
-from .auth import CurrentUser
+from .auth import CurrentUser, get_current_user
+from fastapi import Depends
+
+
+def active_project_editor(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    """Ordinary project editing, not award/draft/admin authorization."""
+    _require_authenticated_actor(user)
+    if _role(user) not in {"ADMIN", "OPERATIONS", "MANAGEMENT_ADMIN"}:
+        raise HTTPException(403, "project_setup_forbidden")
+    return user
 
 
 def _role(user: CurrentUser) -> str:

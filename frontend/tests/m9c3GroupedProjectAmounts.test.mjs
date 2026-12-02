@@ -36,9 +36,9 @@ test('both active project editors reuse the money input and keep percentage affi
   for(const key of ['squareFootage','cubicYards'])assert.ok(metrics.includes(key));
   assert.match(metrics,/<MoneyInput maxFractionDigits=\{0\} value=\{state.draft\?\.\[key\]/);
   assert.match(metrics,/onValueChange=\{value=>editor.edit\(key,value\)\}/);
-  assert.match(pending,/<MoneyInput maxFractionDigits=\{groupedQuantity\?0:field.kind==='moneyText'\?4:null\}/);
-  assert.match(pending,/disabled=\{!canChange\|\|!editable\} onValueChange=\{onChange\}/);
-  assert.match(pending,/project-value-affix/);
+  assert.match(source("ProjectEditorField.jsx"),/<MoneyInput maxFractionDigits=\{groupedQuantity\?0:field.kind==='moneyText'\?4:null\}/);
+  assert.match(source("ProjectEditorField.jsx"),/disabled=\{!canChange\|\|!editable\} onValueChange=\{onChange\}/);
+  assert.match(source("ProjectEditorField.jsx"),/project-value-affix/);
   assert.match(input,/inputMode=\{maxFractionDigits === 0 \? 'numeric' : 'decimal'\}/);
   assert.match(input,/maxFractionDigits = 2/);
 });

@@ -13,16 +13,16 @@ test('recorded status distinguishes false, true and unknown; no coercion',()=>{
   assert.equal(recordedProjectValue('PENDING - 4970','text'),'PENDING - 4970');
 });
 test('both compact editors show closeout and recorded folder state as readouts',()=>{
-  const pending=read('UnnumberedProjectEditor.jsx'),numbered=read('ActiveProjectCognitoSections.jsx');
-  for(const source of [pending,numbered]){
-    assert.match(source,/Recorded closeout status · read-only/);
+  const pending=read('UnnumberedProjectEditor.jsx'),numbered=read('ActiveProjectCognitoSections.jsx'),field=read('ProjectEditorField.jsx'),shared=read('ActiveProjectEditorSections.jsx');
+  for(const source of [field,numbered]){
     assert.match(source,/Folder created \(recorded\)/);
     assert.match(source,/recordedProjectValue\(value,/);
   }
-  assert.match(pending,/field.lane==='workflow'\)return <div className="project-information-item"/);
-  assert.match(pending,/field.lane==='accountingReview'\)return <ReadField/);
+  assert.match(field,/field.lane==='workflow'\)return <div className="project-information-item"/);
+  assert.match(field,/field.lane==='accountingReview'\)return <ReadField/);
   assert.match(pending,/\['retention','operationalContractAmount','bond','parcel','ohp','lender','lenderStreet','lenderCityStateZip'\]/);
-  assert.match(pending,/filter\(f=>f.lane==='workflow'\).map\(renderField\)/);
+  assert.match(shared,/Recorded closeout status · read-only/);assert.match(numbered,/Recorded closeout status · read-only/);
+  assert.match(shared,/filter\(f=>f.lane==='workflow'\).map\(f=>renderField\(f.key\)\)/);
 });
 test('read-only workflow/accounting fields cannot be serialized by the ordinary save path',()=>{
   const fields=[['projectCompleted','boolean',false],['dateProjectCompleted','date',null],['retentionCollected','boolean',false],['warrantyWork','boolean',false],['folderCreated','boolean',false],['teamDistributionList','email',null],['ohp','text',null],['lender','text',null],['lenderStreet','text',null],['lenderCityStateZip','text',null]].map(([key,kind,value])=>({key,kind,value,editable:false}));
