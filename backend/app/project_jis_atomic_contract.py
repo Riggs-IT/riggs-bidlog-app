@@ -21,7 +21,7 @@ class AtomicJisProxyRequest(BaseModel):
 
     @model_validator(mode='after')
     def validate_scope(self):
-        if (not self.operationId.int or self.expectedEntryId in (966,1195,1198,1199)
+        if (not self.operationId.int or self.expectedEntryId in (966,1199)
                 or self.expectedJobNumber=='11111' or self.expectedJobNumber!=self.expectedJobNumber.strip()
                 or len(self.expectedJobNumber.encode('utf-16-le'))>100 or not (self.coreChanges or self.supplementalChanges)):
             raise ValueError('Invalid atomic project identity or delta')
@@ -43,7 +43,7 @@ class AtomicJisRecoveryRequest(BaseModel):
 
     @model_validator(mode='after')
     def identity(self):
-        if (not self.operationId.int or self.expectedEntryId in (966,1195,1198,1199)
+        if (not self.operationId.int or self.expectedEntryId in (966,1199)
                 or self.expectedJobNumber=='11111' or self.expectedJobNumber!=self.expectedJobNumber.strip()
                 or len(self.expectedJobNumber.encode('utf-16-le'))>100):
             raise ValueError('Invalid atomic receipt identity')

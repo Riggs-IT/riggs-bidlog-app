@@ -42,3 +42,8 @@ class Tests(unittest.TestCase):
             for bad in ({'requestHash':'B'*64},{'jobListId':778},{'cognitoEntryId':1202},{'values':{}},{'result':'SQL_SAVED'}):
                 http.return_value=httpx.Response(200,json=status|bad)
                 with self.assertRaises(data_api.DataAPIInvalidResponse):data_api.request_numbered_atomic_recovery(actor_eid=176,job_id=777,body=body)
+    def test_former_comparison_ids_accepted_in_mock_contract(self):
+        for entry in (1195,1198):
+            self.assertEqual(AtomicJisProxyRequest.model_validate(self.body|{'expectedEntryId':entry}).expectedEntryId,entry)
+            status=dict(jobListId=777,jobNumber='30001',cognitoEntryId=entry,coreRevision='A'*64,supplementalRevision='B'*16,syncPending=False,saveBlocked=False,canEdit=True)
+            self.assertEqual(self.request(status)[0],status)

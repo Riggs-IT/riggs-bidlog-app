@@ -4573,7 +4573,7 @@ def request_numbered_atomic(*,actor_eid:int,job_id:int,body:dict|None=None,recei
     if body is not None and r.get('result')=='RECEIPT_NOT_FOUND':
         need(receipt and set(r)=={'result','operationId','jobListId'} and r['operationId']==body['operationId'])
         return r
-    need(type(r.get('cognitoEntryId')) is int and r['cognitoEntryId']>0 and r['cognitoEntryId'] not in (966,1195,1198,1199)
+    need(type(r.get('cognitoEntryId')) is int and r['cognitoEntryId']>0 and r['cognitoEntryId'] not in (966,1199)
          and isinstance(r.get('jobNumber'),str) and bool(r['jobNumber'].strip()) and r['jobNumber']!='11111')
     if body is None:
         need(revision(r.get('coreRevision'),64) and revision(r.get('supplementalRevision'),16) and all(type(r.get(k)) is bool for k in ('syncPending','saveBlocked','canEdit')))

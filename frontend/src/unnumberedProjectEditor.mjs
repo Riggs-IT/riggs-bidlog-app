@@ -38,7 +38,7 @@ export function validateJisDetail(body,setupId){
   return validateFields(body);
 }
 export function validateNumberedJisDetail(body,jobListId){
-  if(!record(body)||body.externalState!=='NUMBERED'||body.setupId!==null||body.jobListId!==Number(jobListId)||Number(jobListId)===24||body.jobNumber==='11111'||typeof body.jobNumber!=='string'||!body.jobNumber.trim()||body.revision!==1||!(positive(body.entryVersion)||(body.entryVersion===null&&body.providerDetails==='NOT_LOADED'&&body.coreAuthority?.mode==='SQL'&&body.supplementalAuthority?.mode==='SQL'))||!positive(body.cognitoEntryId)||[966,1195,1198,1199].includes(body.cognitoEntryId)||typeof body.jobName!=='string'||typeof body.writeEnabled!=='boolean'||!Array.isArray(body.fields)||body.fields.length!==95)throw Error('Invalid numbered project identity');
+  if(!record(body)||body.externalState!=='NUMBERED'||body.setupId!==null||body.jobListId!==Number(jobListId)||Number(jobListId)===24||body.jobNumber==='11111'||typeof body.jobNumber!=='string'||!body.jobNumber.trim()||body.revision!==1||!(positive(body.entryVersion)||(body.entryVersion===null&&body.providerDetails==='NOT_LOADED'&&body.coreAuthority?.mode==='SQL'&&body.supplementalAuthority?.mode==='SQL'))||!positive(body.cognitoEntryId)||[966,1199].includes(body.cognitoEntryId)||typeof body.jobName!=='string'||typeof body.writeEnabled!=='boolean'||!Array.isArray(body.fields)||body.fields.length!==95)throw Error('Invalid numbered project identity');
   return validateSupplementalDetail(validateCoreDetail(validateFields(body)));
 }
 function validateFields(body){

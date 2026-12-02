@@ -78,3 +78,9 @@ test('numbered contract validates real job and provider identity independently o
  for(const change of [{jobListId:24},{jobNumber:'11111'},{setupId:sid},{cognitoEntryId:966},{cognitoEntryId:1199},{jobListId:778},{jobNumber:null}])assert.throws(()=>validateNumberedJisDetail({...d,...change},777));
  assert.deepEqual(buildJisChanges(d,{scope:'New',leed:false}),{scope:'New',leed:false});
 });
+
+test('former comparison IDs pass normal numbered validation (synthetic only)',()=>{
+ const d={...makeDetail(),setupId:null,originalBidLogId:null,jobListId:777,jobNumber:'30001',revision:1,externalState:'NUMBERED'};
+ for(const entry of [1195,1198])assert.equal(validateNumberedJisDetail({...d,cognitoEntryId:entry},777).cognitoEntryId,entry);
+ for(const entry of [966,1199])assert.throws(()=>validateNumberedJisDetail({...d,cognitoEntryId:entry},777));
+});

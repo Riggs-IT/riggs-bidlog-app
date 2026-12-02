@@ -15,7 +15,7 @@ class CoreDeltaProxyRequest(BaseModel):
 
     @model_validator(mode='after')
     def scope(self):
-        if (not self.changes or not self.changes.keys()<=CORE_KEYS or self.expectedEntryId in (966,1195,1198,1199)
+        if (not self.changes or not self.changes.keys()<=CORE_KEYS or self.expectedEntryId in (966,1199)
                 or self.expectedJobNumber=='11111' or self.expectedJobNumber!=self.expectedJobNumber.strip()
                 or len(json.dumps(self.changes,ensure_ascii=False).encode('utf-16-le'))>32768):
             raise ValueError('Invalid core delta')

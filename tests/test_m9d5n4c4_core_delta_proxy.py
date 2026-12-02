@@ -18,3 +18,6 @@ class Tests(unittest.TestCase):
         self.assertIn('CoreDeltaProxyRequest.model_validate',source)
         self.assertIn('_same_origin_json',source)
         self.assertIn('core_delta',source)
+    def test_former_comparison_ids_accepted_in_mock_contract(self):
+        for entry in (1195,1198):
+            self.assertEqual(self.command({'jobName':'Synthetic only'},expectedEntryId=entry).expectedEntryId,entry)
