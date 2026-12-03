@@ -47,14 +47,16 @@ class MetricsSaveRequest(BaseModel):
     expectedRevision: Annotated[StrictInt, Field(ge=1, lt=9223372036854775807)]
     setSquareFootage: StrictBool
     setCubicYards: StrictBool
+    setNumberOfPanels: StrictBool = False
+    numberOfPanels: Annotated[StrictInt, Field(ge=0,le=2147483647)] | None = None
     squareFootage: Annotated[StrictStr, Field(pattern=r'^\d{1,15}(?:\.\d{1,4})?$')] | None = None
     cubicYards: Annotated[StrictStr, Field(pattern=r'^\d{1,15}(?:\.\d{1,4})?$')] | None = None
 
     @model_validator(mode='after')
     def validate_metrics(self):
-        if not self.operationId.int or not (self.setSquareFootage or self.setCubicYards):
+        if not self.operationId.int or not (self.setSquareFootage or self.setCubicYards or self.setNumberOfPanels):
             raise ValueError('invalid metric patch')
-        if self.setSquareFootage != (self.squareFootage is not None) or self.setCubicYards != (self.cubicYards is not None):
+        if self.setSquareFootage != (self.squareFootage is not None) or self.setCubicYards != (self.cubicYards is not None) or self.setNumberOfPanels != (self.numberOfPanels is not None):
             raise ValueError('invalid metric patch')
         return self
 
@@ -65,7 +67,7 @@ def get_setup_metrics(setup_id: UUID, user: CurrentUser = Depends(active_project
 @router.patch('/{setup_id}/metrics', dependencies=[Depends(_same_origin_json)])
 def save_setup_metrics(setup_id: UUID, body: MetricsSaveRequest, user: CurrentUser = Depends(active_project_editor)):
     return _respond(lambda: data_api.request_unnumbered_project_metrics(actor_eid=user.eid, setup_id=setup_id,
-                     body=body.model_dump(mode='json',exclude_none=True)))
+                     body=body.model_dump(mode='json',exclude_none=True,exclude_defaults=True)))
 
 
 from typing import Literal
@@ -192,3 +194,7 @@ def save_numbered_staffing(job_id: int, body: NumberedStaffingSaveRequest, user:
     if not 0 < job_id <= 2147483647 or job_id==24:raise HTTPException(404,'field_team_plan_not_found')
     return _respond(lambda: data_api.request_setup_staffing(actor_eid=user.eid, job_id=job_id,
                      body=body.model_dump(mode='json', exclude_none=True)))
+
+# No numbered, adopted or pilot document writes in this pending N5 contract.
+from .supplier_documents import register_supplier_routes
+register_supplier_routes(router)

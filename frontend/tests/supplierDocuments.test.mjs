@@ -1,0 +1,9 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {supplierName,documentPath,validateDocument,validateDocuments,uploadDocument,downloadPath} from '../src/supplierDocuments.mjs';
+const sid='a5000000-0000-4000-8000-000000000001',op='a5000000-0000-4000-8000-000000000081',category='primaryConcreteFiles';
+const row={operationId:op,category,name:'a.pdf',size:20,state:'VERIFIED',downloadAvailable:true,legacyProjection:'NOT_CERTIFIED'};
+test('name and protected scope',()=>{assert.equal(supplierName('café.pdf'),'café.pdf');for(const x of ['../a.pdf','a.txt','a\n.pdf'])assert.throws(()=>supplierName(x));assert.throws(()=>documentPath('b83c8aa6-558b-545e-8bf8-7779236745f8'));});
+test('receipt scope and duplicate rejection',()=>{assert.deepEqual(validateDocument(row),row);assert.throws(()=>validateDocument({...row,observedId:'private'}));assert.throws(()=>validateDocuments({setupId:sid,documents:[row,row]},sid));assert.throws(()=>validateDocuments({setupId:op,documents:[row]},sid));});
+test('only verified receipts downloadable',()=>{assert.match(downloadPath(sid,row),/\/download$/);assert.throws(()=>downloadPath(sid,{...row,state:'REVIEW',downloadAvailable:false}));});
+test('one raw upload with exact receipt',async()=>{let calls=0;const file={name:'a.pdf',size:20};const result=await uploadDocument(sid,category,file,{op,fetcher:async(url,opts)=>{calls++;assert.equal(opts.body,file);assert.equal(opts.method,'POST');assert.equal(opts.headers['X-Riggs-Document-Name'],'YS5wZGY');assert.ok(url.endsWith('/'+category+'/'+op));return {ok:true,json:async()=>({setupId:sid,document:row})};}});assert.equal(calls,1);assert.deepEqual(result,row);});
+test('failed upload no retry',async()=>{let calls=0;await assert.rejects(uploadDocument(sid,category,{name:'a.pdf',size:20},{op,fetcher:async()=>{calls++;return {ok:false};}}));assert.equal(calls,1);});

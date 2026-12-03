@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {resolveAwardedGcSelection,currentAwardReference,buildDraftChanges,setPath} from '../src/projectSetupAuthoring.mjs';
+import {resolveAwardedGcSelection,currentAwardReference,buildDraftChanges,setPath,canPrefillAwardedGc} from '../src/projectSetupAuthoring.mjs';
 
 const source=name=>readFileSync(new URL(`../src/${name}`,import.meta.url),'utf8');
 const verified={gcs:[{id:'140-42',label:'20 Twenty Construction'},
@@ -37,7 +37,7 @@ test('unverified provider IDs, mismatched names, and missing directories fail cl
   assert.equal(match('20 Twenty Construction',{gcs:[{id:'999',label:'20 Twenty Construction'}]},form140),null);
 });
 
-test('only a clicked verified suggestion is a local draft edit; no implicit save',()=>{
+test('a verified initial default is a local draft edit; no implicit save',()=>{
   const base={gcLookupId:null,projectOwnerInfo:{name:'Owner'}};
   assert.deepEqual(buildDraftChanges(base,base,new Set()),{});
   const chosen=setPath(base,'gcLookupId',match('20 Twenty Construction'));
@@ -67,20 +67,31 @@ test('editor loads awarded reference on draft opening without a manual refresh c
   assert.match(editor,/referenceCycle,inspector/);
   assert.match(editor,/return \(\)=>abort\.abort\(\)/);
   assert.match(editor,/resolveAwardedGcSelection\(/);
-  assert.match(editor,/onClick=\{\(\)=>change\('gcLookupId',awardedGcLookupId\)\}/);
-  assert.match(editor,/gcHistoryBlocksSelection/);
+  assert.match(editor,/canPrefillAwardedGc\(record,form,touched,awardedGcLookupId\)/);
+  assert.match(editor,/gcDefaultHandled\.current===record\.setupId/);
+  assert.doesNotMatch(editor,/Use awarded GC|Verified General Contractor/);
+  assert.match(editor,/label="Selected GC"/);
   assert.doesNotMatch(editor,/Refresh reference|Load reference|Load current reference|loadReference\(/);
-  assert.match(editor,/className="secondary-button project-setup-reference-use"/);
-  const css=source('styles/10-active-projects.css');
-  assert.match(css,/\.project-setup-party-block \.project-setup-reference-use/);
-  assert.match(css,/min-height:28px/);
+  assert.doesNotMatch(editor,/project-setup-reference-use/);
   assert.doesNotMatch(editor,/gcContactInfo\.streetAddress.*onChange/);
 });
 
 test('management preview still never writes, while ADMIN save stays explicit',()=>{
   const editor=source('ProjectSetupEditor.jsx');
   assert.match(editor,/const managementPreview = inspector && !author/);
-  assert.match(editor,/if \(saving\.current \|\| busy \|\| !record \|\| !author \|\| conflict\) return/);
+  assert.match(editor,/if \(saving\.current \|\| busy \|\| !record \|\| !author \|\| conflict \|\| initializationLocked\) return/);
   assert.match(editor,/record && author &&/);
   assert.match(editor,/UNDER DEVELOPMENT · VIEW ONLY/);
+});
+
+
+test('auto-selection never overwrites manual choices, contact history or later saved clears',()=>{
+  const record={revision:1,values:{gcLookupId:null}};
+  const form={gcLookupId:null};
+  assert.equal(canPrefillAwardedGc(record,form,new Set(),'140-42'),true);
+  assert.equal(canPrefillAwardedGc(record,form,new Set(['gcLookupId']),'140-42'),false);
+  assert.equal(canPrefillAwardedGc({...record,revision:2},form,new Set(),'140-42'),false);
+  assert.equal(canPrefillAwardedGc(record,{gcLookupId:'140-51'},new Set(),'140-42'),false);
+  assert.equal(canPrefillAwardedGc(record,{...form,gcContactInfo:{pm:{email:'test@example.invalid'}}},new Set(),'140-42'),false);
+  assert.equal(canPrefillAwardedGc(record,form,new Set(),null),false);
 });

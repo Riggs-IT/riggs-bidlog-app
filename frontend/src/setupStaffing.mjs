@@ -2,7 +2,7 @@ import {createSetupOperationId,requestSetup,validId} from './projectSetupAuthori
 import {validWindow,dateOnly} from './fieldTeamAvailability.mjs';
 
 export const PILOT_STAFFING_SETUP='b83c8aa6-558b-545e-8bf8-7779236745f8';
-export const supportsSetupStaffing=id=>typeof id==='string'&&id.toLowerCase()===PILOT_STAFFING_SETUP;
+export const supportsSetupStaffing=id=>validId(id);
 const safeId=v=>Number.isSafeInteger(v)&&v>0;
 export const supportsNumberedStaffing=id=>safeId(id)&&id<=2147483647&&id!==24;
 const snapshotToken=v=>typeof v==='string'&&/^[0-9A-F]{64}$/.test(v);

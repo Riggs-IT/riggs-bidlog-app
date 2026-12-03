@@ -7,7 +7,7 @@ import {GcProjectTeam,RiggsProjectTeam} from './ProjectSetupTeamSections.jsx';
 import {setupReadiness} from './projectSetupReadiness.mjs';
 import {validateSavedReadiness} from './projectSetupServerReadiness.mjs';
 import {applyDraftChanges,buildDraftChanges,currentAwardReference,mayAuthor,openSetup,readPath,requestSetup,
-  setPath,setupError,validateDraft,validateEditReceipt,validateIdentityDirectory,createSetupOperationId,validateForm206Directory,mayInspectSetup,gcContactContextHasData,resolveAwardedGcSelection} from './projectSetupAuthoring.mjs';
+  setPath,setupError,validateDraft,validateEditReceipt,validateIdentityDirectory,createSetupOperationId,validateForm206Directory,mayInspectSetup,gcContactContextHasData,resolveAwardedGcSelection,canPrefillAwardedGc} from './projectSetupAuthoring.mjs';
 
 const PROJECT_TYPES = ['Tilt','CIP','PRE','SITE','Other'];
 const PURPOSES = ['RET','OFF','PAR','IND','EDU','MED','RES','MIX','DAT','STG','SIDE'];
@@ -39,11 +39,15 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
   const haloNode = useRef(null);
   const checklistRef = useRef(null);
   const [conflict,setConflict] = useState(false);
+  const [initialization,setInitialization]=useState(null);
+  const [creationHold,setCreationHold]=useState(false);
+  const initializationLocked=creationHold || Boolean(initialization?.enabled && initialization.lanes?.FORM19!=='ABSENT');
   const controller = useRef(null);
   const sequence = useRef(0);
   const saving = useRef(false);
   const pending = useRef(null);
   const openOperation = useRef(null);
+  const gcDefaultHandled = useRef(null);
   const dirty = touched.size > 0;
   const author = mayAuthor(user);
   const inspector = mayInspectSetup(user);
@@ -55,13 +59,18 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
     const matches=form140Options.filter(row=>row.cognitoLookupId===form.gcLookupId);
     return matches.length===1?matches[0]:null;
   },[form?.gcLookupId,form140Options]);
-  // Suggest a trusted Form 140 identity for the awarded GC, never an arbitrary name.
-  // The button is optional; ambiguous or missing directory evidence leaves manual selection.
+  // Default to the exact verified awarded contractor, not an arbitrary name.
+  // Ambiguous or missing evidence leaves the dropdown available for manual choice.
   const awardedGcLookupId=useMemo(()=>resolveAwardedGcSelection(
     reference?.gcSourceLabel,directory,form140Options
   ),[reference?.gcSourceLabel,directory,form140Options]);
-  const gcHistoryBlocksSelection=Boolean(awardedGcLookupId && form?.gcLookupId!==awardedGcLookupId
-    && gcContactContextHasData(form?.gcContactInfo));
+  useEffect(()=>{
+    if (!author || busy || uncertain || conflict || initializationLocked || !form || !record) return;
+    if (gcDefaultHandled.current===record.setupId || !canPrefillAwardedGc(record,form,touched,awardedGcLookupId)) return;
+    gcDefaultHandled.current=record.setupId;
+    setForm(current=>setPath(current,'gcLookupId',awardedGcLookupId));
+    setTouched(previous=>new Set([...previous,'gcLookupId']));
+  },[author,busy,uncertain,conflict,initializationLocked,record,form,touched,awardedGcLookupId]);
   useEffect(()=>()=>{if(haloTimer.current) window.clearTimeout(haloTimer.current);},[]);
   useEffect(()=>{
     if(!checklistOpen) return;
@@ -178,6 +187,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
   }
   function change(path,value) {
     if (!inspector) return;
+    if (path==='gcLookupId') gcDefaultHandled.current=record?.setupId;
     if (path==='gcLookupId' && form?.gcLookupId!==value && gcContactContextHasData(form?.gcContactInfo)) {
       setError('This draft already has company-specific GC contacts. Changing the verified contractor requires a separate contact-history review; no changes were saved.');
       return;
@@ -186,6 +196,28 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
     setForm(current=>setPath(current,path,value));
     setTouched(previous=>new Set([...previous,path]));
     setNotice(null);
+  }
+  useEffect(()=>{
+    setInitialization(null);
+    if (!record?.setupId || !author) return;
+    const abort=new AbortController();
+    requestSetup(`/api/project-setups/authoring/drafts/${record.setupId}/initialization`,{signal:abort.signal})
+      .then(value=>{if (!abort.signal.aborted && value.setupId===record.setupId && typeof value.enabled==='boolean') setInitialization(value);})
+      .catch(()=>{}); // old/unreleased bridge remains draft-only
+    return ()=>abort.abort();
+  },[record?.setupId,record?.revision,author]);
+  async function initialize() {
+    if (busy||saving.current||dirty||uncertain||conflict||initializationLocked||!author||!initialization?.canCreate||!record) return;
+    if (!window.confirm('Create this project from the saved draft?')) return;
+    saving.current=true;setBusy(true);setError(null);
+    try {
+      const result=await requestSetup(`/api/project-setups/authoring/drafts/${record.setupId}/initialize`,{
+        method:'POST',body:{operationId:createSetupOperationId(),expectedRevision:record.revision}});
+      if (result.setupId!==record.setupId || result.lanes?.FORM19!=='VERIFIED') throw new Error('unverified');
+      setInitialization(result);onSaved?.(record.setupId);onLeave();
+    } catch {
+      setCreationHold(true);setError('Project creation not confirmed. Do not submit again. Refresh the project status or contact administration.');
+    } finally {saving.current=false;setBusy(false);}
   }
   function leave() {
     if (busy) return;
@@ -198,7 +230,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
     void load({setupId:record.setupId});
   }
   async function save(leaveAfter=false) {
-    if (saving.current || busy || !record || !author || conflict) return;
+    if (saving.current || busy || !record || !author || conflict || initializationLocked) return;
     saving.current=true;setBusy(true);setError(null);
     let sent=false;
     try {
@@ -291,15 +323,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
         <span className="section-kicker">AWARDED GC</span>
         <strong>{referenceBusy ? 'Loading…' : reference?.gcSourceLabel || 'Not available'}</strong>
       </div>
-      {awardedGcLookupId && <button type="button"
-        className="secondary-button project-setup-reference-use"
-        disabled={busy||uncertain||conflict||directoryBusy||gcHistoryBlocksSelection
-          ||form?.gcLookupId===awardedGcLookupId}
-        title={gcHistoryBlocksSelection ? 'Review existing GC contact history before changing the contractor.'
-          : 'Select the verified awarded contractor'}
-        onClick={()=>change('gcLookupId',awardedGcLookupId)}>
-        {form?.gcLookupId===awardedGcLookupId?'Selected':'Use awarded GC'}
-      </button>}
+
     </div>;
   }
 
@@ -334,9 +358,10 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
       </div>
       <div className="bid-log-edit-footer-actions">
         {record && author && <>
-          <button type="button" className="secondary-button" onClick={()=>void save(false)} disabled={busy||conflict}>
+          {initialization?.enabled && <button type="button" className="bid-log-save-button" onClick={()=>void initialize()} disabled={busy||dirty||uncertain||conflict||initializationLocked||!initialization.canCreate}>Create Project</button>}
+          <button type="button" className="secondary-button" onClick={()=>void save(false)} disabled={busy||conflict||initializationLocked}>
             {uncertain?'Retry exact save':'Save draft'}</button>
-          <button type="button" className="bid-log-save-button project-setup-save-close" onClick={()=>void save(true)} disabled={busy||conflict}>
+          <button type="button" className="bid-log-save-button project-setup-save-close" onClick={()=>void save(true)} disabled={busy||conflict||initializationLocked}>
             {busy?'Saving…':'Save & Close'}</button>
         </>}
       </div></footer>}>
@@ -363,7 +388,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
       </div>
     </section>}
     {record && form && <>
-      <fieldset className="cognito-general-fields project-setup-fields" disabled={busy||uncertain||conflict||!inspector}>
+      <fieldset className="cognito-general-fields project-setup-fields" disabled={busy||uncertain||conflict||initializationLocked||!inspector}>
         <div className="project-setup-layout-pair">
           <section className="bid-edit-section project-setup-section" id="setup-section-basics">
             {sectionHeading('PROJECT','Project basics')}
@@ -415,7 +440,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
               {directoryError && <div role="alert" className="cognito-general-note">{directoryError}
                 <button type="button" className="secondary-button" disabled={directoryBusy} onClick={()=>setDirectoryRetry(v=>v+1)}>Retry</button></div>}
               <div className="bid-edit-grid project-setup-party-fields">
-                <div className="project-setup-span-full"><ProjectSetupIdentityPicker label="Verified General Contractor" value={form.gcLookupId}
+                <div className="project-setup-span-full"><ProjectSetupIdentityPicker label="Selected GC" value={form.gcLookupId}
                   options={directory?.gcs||[]} disabled={!directory||directoryBusy}
                   onChange={value=>change('gcLookupId',value)}/></div>
                 <div className="project-setup-span-full" aria-label="General Contractor contact information">
@@ -474,7 +499,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
             {sectionHeading('TEAM','GC Team')}
             <GcProjectTeam value={form.gcContactInfo} savedValue={record.values.gcContactInfo}
               onChange={members=>change('gcContactInfo.teamMembers',members)}
-              disabled={busy||uncertain||conflict||!inspector}/>
+              disabled={busy||uncertain||conflict||initializationLocked||!inspector}/>
           </section>
         </div>
 

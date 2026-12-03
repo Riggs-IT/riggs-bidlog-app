@@ -76,9 +76,9 @@ def _admin(user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
     return user
 
 
-def _same_origin_json(request: Request):
+def _same_origin_write(request: Request, content_type: str):
     if (request.headers.get("X-Riggs-Setup-Write") != "1"
-            or request.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json"
+            or request.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != content_type
             or request.headers.get("Sec-Fetch-Site", "").lower() == "cross-site"):
         raise HTTPException(403, "project_setup_write_origin_required")
     origin = request.headers.get("Origin")
@@ -90,6 +90,9 @@ def _same_origin_json(request: Request):
         if (actual.scheme, actual.netloc) != (expected.scheme, expected.netloc):
             raise HTTPException(403, "project_setup_write_origin_required")
 
+
+def _same_origin_json(request: Request):
+    _same_origin_write(request, "application/json")
 
 def _respond(call):
     try:
@@ -139,3 +142,27 @@ def edit_draft(setup_id: UUID, body: EditRequest,
         raise HTTPException(422, "project_setup_invalid_request")
     return _respond(lambda: data_api.edit_project_setup_draft(
         setup_id=setup_id, actor_eid=current_user.eid, body=body.model_dump(mode="json")))
+
+
+class InitializeRequest(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    operationId: UUID
+    expectedRevision: Annotated[StrictInt,Field(gt=0,lt=9223372036854775807)]
+    @model_validator(mode='after')
+    def nonzero(self):
+        if not self.operationId.int: raise ValueError('invalid operation')
+        return self
+
+@router.get('/drafts/{setup_id}/initialization')
+def initialization_status(setup_id: UUID,current_user: CurrentUser=Depends(_admin)):
+    if not setup_id.int: raise HTTPException(422,'project_setup_invalid_request')
+    if get_settings().auth_mode != "entra":
+        return {"setupId":str(setup_id),"enabled":False,"canCreate":False,"lanes":{},"persistence":"INITIALIZATION_RECEIPT"}
+    return _respond(lambda:data_api.project_initialization_request(setup_id=setup_id,actor_eid=current_user.eid))
+
+@router.post('/drafts/{setup_id}/initialize',dependencies=[Depends(_same_origin_json)])
+def initialize_project(setup_id: UUID,body: InitializeRequest,current_user: CurrentUser=Depends(_admin)):
+    if not setup_id.int: raise HTTPException(422,'project_setup_invalid_request')
+    if get_settings().auth_mode != "entra":
+        raise HTTPException(403,"project_setup_requires_entra_sign_in")
+    return _respond(lambda:data_api.project_initialization_request(setup_id=setup_id,actor_eid=current_user.eid,body=body.model_dump(mode='json')))

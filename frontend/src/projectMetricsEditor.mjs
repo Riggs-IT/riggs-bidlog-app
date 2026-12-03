@@ -100,7 +100,7 @@ export function createProjectMetricsEditor({
         error.detail = typeof payload?.detail === 'string' ? payload.detail : null;
         throw error;
       }
-      if (!payload || (setup !== null ? payload.setupId !== setup || payload.projectMetricId !== 1 : Number(payload.jobListId) !== id)) throw new Error('Project metrics identity mismatch.');
+      if (!payload || (setup !== null ? payload.setupId !== setup || (!Number.isSafeInteger(payload.projectMetricId)||payload.projectMetricId<=0||(setup==='b83c8aa6-558b-545e-8bf8-7779236745f8'&&payload.projectMetricId!==1)) : Number(payload.jobListId) !== id)) throw new Error('Project metrics identity mismatch.');
       return payload;
     } finally {
       clearTimeout(timer);

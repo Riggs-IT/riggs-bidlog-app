@@ -1,0 +1,162 @@
+"""Same-origin BFF for N5 pending supplier originals, no provider IDs or credentials."""
+from __future__ import annotations
+import base64
+import binascii
+from threading import BoundedSemaphore
+from urllib.parse import quote
+from uuid import UUID
+import httpx
+from fastapi import Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+from .auth import CurrentUser
+from .project_setup_reviewers import active_project_editor
+from .project_setup_authoring import _same_origin_write, _respond
+from . import data_api
+
+CATEGORIES=frozenset(('primaryConcreteFiles','secondaryConcreteFiles','primaryAggregateFiles','secondaryAggregateFiles','rebarFiles','siteworkFiles','patchingFiles'))
+MAX_PDF=20*1024*1024
+PILOT=UUID('b83c8aa6-558b-545e-8bf8-7779236745f8')
+SLOTS=BoundedSemaphore(2)
+STATUS_CODES={403:{'project_setup_forbidden'},404:{'project_setup_not_found'},409:{'supplier_document_review_required','project_setup_conflict'},422:{'supplier_document_invalid_request','supplier_document_invalid_pdf','project_setup_invalid_request'},413:{'supplier_document_size_limit'},415:{'supplier_document_pdf_required'},411:{'supplier_document_length_required'},503:{'supplier_document_disabled','supplier_document_busy','supplier_document_unavailable','project_setup_writes_disabled'}}
+
+
+def filename(value):
+    if not isinstance(value,str) or not 5<=len(value)<=180 or not value.lower().endswith('.pdf') or value.strip()!=value or '..' in value or any(c in value for c in '/\\:*?"<>|') or any(ord(c)<32 or ord(c)==127 for c in value):
+        raise ValueError('invalid filename')
+    return value
+
+
+def decode_name(raw):
+    try:
+        if not isinstance(raw,str) or not 0<len(raw)<=1024 or '=' in raw:raise ValueError()
+        data=base64.b64decode(raw+'='*(-len(raw)%4),altchars=b'-_',validate=True)
+        if base64.urlsafe_b64encode(data).decode().rstrip('=')!=raw:raise ValueError()
+        return filename(data.decode('utf-8',errors='strict'))
+    except (ValueError,TypeError,UnicodeError,binascii.Error):raise ValueError('invalid filename') from None
+
+
+def scope(sid,op=None):
+    if not isinstance(sid,UUID) or not sid.int or sid==PILOT or (op is not None and (not isinstance(op,UUID) or not op.int)):
+        raise HTTPException(404,'project_setup_not_found')
+
+
+def path(sid):return f'/v1/project-setups/jis/{sid}/supplier-documents'
+
+
+def response_failure(r):
+    if r.status_code==200:return
+    code=data_api._detail(r)
+    if code in STATUS_CODES.get(r.status_code,set()):raise data_api.DataAPIRequestRejected(r.status_code,code)
+    data_api._raise_common_failure(r,operation='Supplier documents')
+    raise data_api.DataAPIInvalidResponse('Invalid supplier response')
+
+
+def safe_metadata(row):
+    try:
+        if not isinstance(row,dict) or set(row)!={'operationId','category','name','size','state','downloadAvailable','legacyProjection'}:raise ValueError()
+        op=UUID(row['operationId']);state=row['state']
+        if not op.int or str(op)!=row['operationId'] or row['category'] not in CATEGORIES or type(row['size']) is not int or not 0<row['size']<=MAX_PDF or state not in ('ARMED','OBSERVED','REVIEW','VERIFIED') or row['downloadAvailable'] is not (state=='VERIFIED') or row['legacyProjection']!='NOT_CERTIFIED':raise ValueError()
+        filename(row['name'])
+        return row
+    except (KeyError,ValueError,TypeError,AttributeError):raise data_api.DataAPIInvalidResponse('Invalid supplier metadata') from None
+
+
+def supplier_request(sid,actor,*,op=None,category=None,name=None,data=None):
+    scope(sid,op)
+    if type(actor) is not int or actor<=0:raise data_api.DataAPIRequestRejected(422,'project_setup_invalid_request')
+    is_upload=data is not None
+    if is_upload and (op is None or category not in CATEGORIES or not 0<len(data)<=MAX_PDF):raise data_api.DataAPIRequestRejected(422,'supplier_document_invalid_request')
+    headers=data_api._request_headers(include_service_auth=True,actor_eid=actor)
+    args={}
+    endpoint=path(sid)
+    if is_upload:
+        headers.update({'Content-Type':'application/pdf','X-Riggs-Document-Name':base64.urlsafe_b64encode(filename(name).encode()).decode().rstrip('=')})
+        endpoint+=f'/{category}/{op}'
+        args={'content':data,'timeout':httpx.Timeout(90,connect=5)}
+    try:
+        r=data_api._get_http_client().request('POST' if is_upload else 'GET',endpoint,headers=headers,**args)
+        response_failure(r)
+        body=data_api._json_object(r,operation='Supplier documents')
+        if body.get('setupId')!=str(sid):raise data_api.DataAPIInvalidResponse('Invalid supplier scope')
+        if is_upload:
+            row=safe_metadata(body.get('document'))
+            if row['operationId']!=str(op) or row['category']!=category or row['name']!=name or row['size']!=len(data):raise data_api.DataAPIInvalidResponse('Invalid supplier receipt')
+            return {'setupId':str(sid),'document':row}
+        rows=body.get('documents')
+        if not isinstance(rows,list) or len(rows)>1000:raise data_api.DataAPIInvalidResponse('Invalid supplier list')
+        rows=[safe_metadata(row) for row in rows]
+        if len({r['operationId'] for r in rows})!=len(rows):raise data_api.DataAPIInvalidResponse('Duplicate supplier receipt')
+        return {'setupId':str(sid),'documents':rows}
+    except httpx.HTTPError:raise data_api.DataAPIUnavailable('Supplier request unverified; do not retry an uncertain upload') from None
+
+
+def supplier_download(sid,actor,op):
+    scope(sid,op)
+    if type(actor) is not int or actor<=0:raise data_api.DataAPIRequestRejected(422,'project_setup_invalid_request')
+    headers=data_api._request_headers(include_service_auth=True,actor_eid=actor)
+    headers.update({'Accept':'application/pdf','Accept-Encoding':'identity'})
+    try:
+        with data_api._get_http_client().stream('GET',path(sid)+f'/{op}/download',headers=headers,timeout=httpx.Timeout(90,connect=5)) as r:
+            if r.status_code!=200:
+                # Bounded error body; never relay arbitrary provider/edge content.
+                buf=bytearray()
+                for chunk in r.iter_bytes():
+                    if len(buf)+len(chunk)>8192:raise data_api.DataAPIInvalidResponse('Supplier error response too large')
+                    buf.extend(chunk)
+                response_failure(httpx.Response(r.status_code,headers=r.headers,content=bytes(buf)))
+            if r.headers.get('Content-Type','').lower().strip()!='application/pdf' or r.headers.get('Content-Encoding','identity').lower()!='identity':raise ValueError()
+            size=int(r.headers.get('Content-Length',''))
+            if not 0<size<=MAX_PDF:raise ValueError()
+            name=decode_name(r.headers.get('X-Riggs-Document-Name'));buf=bytearray()
+            for chunk in r.iter_bytes():
+                if len(buf)+len(chunk)>size:raise ValueError()
+                buf.extend(chunk)
+            if len(buf)!=size or not buf.startswith(b'%PDF-') or b'%%EOF' not in buf[-2048:]:raise ValueError()
+            return bytes(buf),name
+    except httpx.HTTPError:raise data_api.DataAPIUnavailable('Supplier download unavailable') from None
+    except (ValueError,TypeError):raise data_api.DataAPIInvalidResponse('Invalid supplier download') from None
+
+
+async def bounded_pdf(request):
+    if request.headers.get('content-encoding','identity').lower()!='identity':raise HTTPException(415,'supplier_document_pdf_required')
+    try: length=int(request.headers.get('content-length',''))
+    except (ValueError,TypeError):raise HTTPException(411,'supplier_document_length_required') from None
+    if not 0<length<=MAX_PDF:raise HTTPException(413,'supplier_document_size_limit')
+    buf=bytearray()
+    async for chunk in request.stream():
+        if len(buf)+len(chunk)>length:raise HTTPException(413,'supplier_document_size_limit')
+        buf.extend(chunk)
+    if len(buf)!=length or not buf.startswith(b'%PDF-') or b'%%EOF' not in buf[-2048:]:raise HTTPException(422,'supplier_document_invalid_pdf')
+    return bytes(buf)
+
+
+def register_supplier_routes(router):
+    @router.get('/{setup_id}/supplier-documents')
+    def listing(setup_id:UUID,user:CurrentUser=Depends(active_project_editor)):
+        scope(setup_id)
+        return _respond(lambda:supplier_request(setup_id,user.eid))
+
+    @router.post('/{setup_id}/supplier-documents/{category}/{operation_id}')
+    async def upload(setup_id:UUID,category:str,operation_id:UUID,request:Request,user:CurrentUser=Depends(active_project_editor)):
+        _same_origin_write(request,'application/pdf');scope(setup_id,operation_id)
+        if category not in CATEGORIES:raise HTTPException(422,'supplier_document_invalid_request')
+        try:name=decode_name(request.headers.get('X-Riggs-Document-Name'))
+        except ValueError:raise HTTPException(422,'supplier_document_invalid_request') from None
+        if not SLOTS.acquire(blocking=False):raise HTTPException(503,'supplier_document_busy')
+        try:
+            data=await bounded_pdf(request)
+            return await run_in_threadpool(_respond,lambda:supplier_request(setup_id,user.eid,op=operation_id,category=category,name=name,data=data))
+        finally:SLOTS.release()
+
+    @router.get('/{setup_id}/supplier-documents/{operation_id}/download')
+    def download(setup_id:UUID,operation_id:UUID,user:CurrentUser=Depends(active_project_editor)):
+        scope(setup_id,operation_id)
+        if not SLOTS.acquire(blocking=False):raise HTTPException(503,'supplier_document_busy')
+        try:
+            data,name=supplier_download(setup_id,user.eid,operation_id)
+            return Response(data,media_type='application/pdf',headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Disposition':"attachment; filename=\"supplier-contract.pdf\"; filename*=UTF-8''"+quote(name,safe='')})
+        except data_api.DataAPIRequestRejected as exc:raise HTTPException(exc.status_code,exc.detail) from None
+        except data_api.DataAPIInvalidResponse:raise HTTPException(502,'supplier_document_unavailable') from None
+        except Exception:raise HTTPException(503,'supplier_document_unavailable') from None
+        finally:SLOTS.release()

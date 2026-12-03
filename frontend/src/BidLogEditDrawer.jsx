@@ -1,5 +1,6 @@
 import {notifyWriteAuthFailure} from './writeAuthRecovery.mjs';
 import {awardCompleted} from './projectSetupAuthoring.mjs';
+import {validAwardPostal} from './awardPostal.mjs';
 import {isValidAwardQuantity,isTiltProject,isValidAwardPanelCount} from './bidLogAwardQuantity.mjs';
 import MoneyInput from './MoneyInput.jsx';
 import useGcReference from './useGcReference.js';
@@ -264,6 +265,8 @@ function structuredLifecycleError(error) {
 
 function errorMessage(error, fallback) {
   const structured = structuredLifecycleError(error);
+  if (error?.message === 'award_postal_code_required') return 'Enter a valid ZIP Code before awarding.';
+  if (error?.message === 'award_queue_required_for_postal_code') return 'The Award queue is not ready. Contact IT; the bid has not been submitted.';
 
   if (structured?.code === 'invalid_active_bid_lifecycle') {
     return String(
@@ -481,6 +484,7 @@ export default function BidLogEditDrawer({
   const [forecastProject, setForecastProject] = useState(null);
   const [forecastError, setForecastError] = useState(null);
   const [dateAwarded, setDateAwarded] = useState('');
+  const [awardPostalCode,setAwardPostalCode]=useState('');
   const [winningGeneralContractor, setWinningGeneralContractor] = useState('');
   const [lifecycleReason, setLifecycleReason] = useState('');
   const [lifecycleComplete, setLifecycleComplete] = useState(false);
@@ -655,6 +659,7 @@ export default function BidLogEditDrawer({
       { key: 'streetAddress', label: 'Street Address', missing: !optionalText(form?.streetAddress) },
       { key: 'city', label: 'City', missing: !optionalText(form?.city) },
       { key: 'state', label: 'State', missing: !optionalText(form?.state) },
+      { key: 'postalCode', label: 'ZIP Code', missing: !validAwardPostal(awardPostalCode) },
       { key: 'dateAwarded', label: 'Date Awarded', missing: !optionalText(dateAwarded) },
       {
         key: 'winningGeneralContractor',
@@ -698,6 +703,7 @@ export default function BidLogEditDrawer({
             ),
           },
           dateAwarded,
+          awardPostalCode,
           winningGeneralContractor,
           lifecycleReason,
         }
@@ -782,6 +788,7 @@ export default function BidLogEditDrawer({
 
       setForm(nextForm);
       setDateAwarded(draft?.dateAwarded || '');
+      setAwardPostalCode(draft?.awardPostalCode || '');
       setWinningGeneralContractor(draft?.winningGeneralContractor || '');
       setLifecycleReason(draft?.lifecycleReason || '');
       setLifecycleComplete(false);
@@ -1268,6 +1275,7 @@ export default function BidLogEditDrawer({
             body: JSON.stringify({
               expectedEtag: workingDetail.etag,
               action: lifecycleAction,
+              ...(lifecycleAction === 'Awarded' ? {postalCode: awardPostalCode.trim()} : {}),
               dateAwarded:
                 lifecycleAction === 'Awarded'
                   ? dateAwarded
@@ -2023,6 +2031,7 @@ export default function BidLogEditDrawer({
                   data-bid-lifecycle-section="true"
                   className={`bid-edit-section lifecycle-action-selected${sectionNeedsAttention([
                     'dateAwarded',
+                    'postalCode',
                     'winningGeneralContractor',
                     'lifecycleReason',
                   ]) ? ' required-attention' : ''}`}
@@ -2038,6 +2047,11 @@ export default function BidLogEditDrawer({
                   {selectedLifecycleAction === 'Awarded' ? (
                     <>
                       <div className="bid-edit-grid two-column">
+                        <Field label="ZIP Code" fieldKey="postalCode" invalid={visibleRequiredFields.includes('postalCode')}>
+                          <input type="text" autoComplete="postal-code" maxLength={10}
+                            value={awardPostalCode} disabled={!canEdit || lifecycleComplete}
+                            onChange={event=>{setAwardPostalCode(event.target.value);clearRequiredField('postalCode');}}/>
+                        </Field>
                         <Field
                           label="Date Awarded"
                           fieldKey="dateAwarded"
@@ -2091,9 +2105,6 @@ export default function BidLogEditDrawer({
                         </Field>
                       </div>
 
-                      <div className="bid-edit-rule-note">
-                        Award requires a real PM, Due Date, Project Type, Purpose, GC, Estimated Price, Margin, Retention, Anticipated Start, Estimated Project Duration, Street Address, City, State, Square Footage (SF), Cubic Yards (CY), and Date Awarded. Losing GCs are automatically created as GC Not Awarded.
-                      </div>
                     </>
                   ) : (
                     <Field
@@ -2118,9 +2129,11 @@ export default function BidLogEditDrawer({
                     </Field>
                   )}
 
-                  <div className="bid-edit-message warning">
-                    This is a final Bid Log lifecycle action. The server will preserve history, verify the destination record, synchronize SQL, and then remove the Active Bid source.
-                  </div>
+                  {selectedLifecycleAction !== 'Awarded' && (
+                    <div className="bid-edit-message warning">
+                      This is a final Bid Log lifecycle action. The server will preserve history, verify the destination record, synchronize SQL, and then remove the Active Bid source.
+                    </div>
+                  )}
                 </section>
               )}
 

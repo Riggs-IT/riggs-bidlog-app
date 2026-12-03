@@ -1315,6 +1315,7 @@ def enqueue_active_bid_award(
         "expectedEtag": payload.get("expectedEtag"),
         "dateAwarded": payload.get("dateAwarded"),
         "winningGeneralContractor": payload.get("winningGeneralContractor"),
+        "postalCode": payload.get("postalCode"),
     }
     try:
         response = _timed_data_api_request(
@@ -4171,7 +4172,7 @@ _SETUP_ERRORS = {
           "service_auth_unavailable", "sql_unavailable", "project_setup_unavailable"},
 }
 
-def _project_setup_authoring_request(method, path, *, actor_eid, body=None):
+def _project_setup_authoring_request(method, path, *, actor_eid, body=None, persistence="SQL_DRAFT_ONLY"):
     if type(actor_eid) is not int or actor_eid <= 0:
         raise DataAPIConfigurationError("Authenticated actor required.")
     try:
@@ -4189,7 +4190,7 @@ def _project_setup_authoring_request(method, path, *, actor_eid, body=None):
         _raise_common_failure(response, operation="Project setup authoring")
         raise DataAPIInvalidResponse("Unexpected project setup response.")
     result = _json_object(response, operation="Project setup authoring")
-    if result.get("persistence") != "SQL_DRAFT_ONLY":
+    if result.get("persistence") != persistence:
         raise DataAPIInvalidResponse("Invalid project setup persistence.")
     return result
 
@@ -4423,7 +4424,7 @@ def request_unnumbered_project_metrics(*, actor_eid: int, setup_id: UUID, body: 
         _raise_common_failure(response,operation='Unnumbered project metrics')
         raise DataAPIInvalidResponse('Invalid project metrics response.')
     result = _json_object(response,operation='Unnumbered project metrics')
-    if (result.get('setupId') != str(setup_id) or result.get('projectMetricId') != 1
+    if (result.get('setupId') != str(setup_id) or (type(result.get('projectMetricId')) is not int or result['projectMetricId']<=0 or (str(setup_id)=='b83c8aa6-558b-545e-8bf8-7779236745f8' and result['projectMetricId']!=1))
             or type(result.get('revision')) is not int or result['revision'] < 1):
         raise DataAPIInvalidResponse('Invalid project metrics identity.')
     if body is not None and result.get('result') not in ('UPDATED','REPLAYED'):
@@ -4642,3 +4643,20 @@ def request_numbered_atomic_recovery(*,actor_eid:int,job_id:int,body:dict):
         or r['operationId']!=body['operationId'] or r['requestHash']!=body['requestHash'].upper()):
         raise DataAPIInvalidResponse('Invalid receipt recovery identity.')
     return r
+
+
+def project_initialization_request(*, setup_id: UUID, actor_eid: int, body=None):
+    action='initialization' if body is None else 'initialize'
+    result=_project_setup_authoring_request('GET' if body is None else 'POST',
+        f'/v1/project-setups/authoring/drafts/{setup_id}/{action}', actor_eid=actor_eid,
+        body=body,persistence='INITIALIZATION_RECEIPT')
+    lanes=result.get('lanes')
+    states={'ABSENT','ARMED','OBSERVED','VERIFIED','REVIEW','DISABLED'}
+    if (set(result)!={'setupId','persistence','enabled','canCreate','lanes'} or result.get('setupId')!=str(setup_id)
+        or type(result.get('enabled')) is not bool or type(result.get('canCreate')) is not bool
+        or not isinstance(lanes,dict) or set(lanes)!={'FORM19','GROUP','FOLDER'}
+        or any(not isinstance(v,str) or v not in states for v in lanes.values())
+        or (result['canCreate'] and (not result['enabled'] or lanes['FORM19']!='ABSENT'))
+        or (not result['enabled'] and any(v!='DISABLED' for v in lanes.values()))):
+        raise DataAPIInvalidResponse('Invalid project initialization receipt.')
+    return result

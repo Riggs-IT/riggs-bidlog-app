@@ -3074,6 +3074,9 @@ async def bid_log_active_lifecycle_proxy(
             detail="invalid_active_bid_lifecycle",
         )
 
+    from .award_postal import validate_award_postal_payload
+    validate_award_postal_payload(payload,queue_enabled=settings.bid_log_award_async_enabled)
+
     delegated_session_id = (
         _bid_log_delegated_session_for_write(
             request,

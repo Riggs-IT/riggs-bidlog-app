@@ -267,7 +267,7 @@ export function validateEditReceipt(value,setupId,body) {
 // The award record contains a name, not a provider identity. Return a Form 140
 // ID ONLY if the actor-authorized SQL directory and active Form 140 reference
 // uniquely agree on that exact normalized whole name and the same 140-N ID.
-// This is a button *suggestion*, never an automatic persisted draft mutation.
+// This is a verified local default, never an automatic persisted draft mutation.
 export function resolveAwardedGcSelection(gcSourceLabel,identityDirectory,form140Options) {
   if (typeof gcSourceLabel!=='string' || !gcSourceLabel.trim() || gcSourceLabel.includes('¡')
       || !Array.isArray(identityDirectory?.gcs) || !Array.isArray(form140Options)) return null;
@@ -283,7 +283,15 @@ export function resolveAwardedGcSelection(gcSourceLabel,identityDirectory,form14
   return matches[0].id;
 }
 
-// Current Awarded reader: passive GET, for display and optional verified suggestion.
+// Only pristine initial drafts may receive a local default; a user selection,
+// explicit clear or saved later revision is never overridden by a late response.
+export function canPrefillAwardedGc(record,form,touched,lookupId) {
+  return record?.revision===1 && record?.values?.gcLookupId==null && form?.gcLookupId==null
+    && typeof lookupId==='string' && /^140-[1-9][0-9]*$/.test(lookupId)
+    && !touched.has('gcLookupId') && !gcContactContextHasData(form?.gcContactInfo);
+}
+
+// Current Awarded reader: passive GET, for display and optional verified default.
 export async function currentAwardReference(bidId,{request=requestSetup,signal}={}) {
   if (!Number.isInteger(bidId) || bidId<=0) throw new Error('Invalid bid identity.');
   const value=await request(`/api/bid-log/outcomes/${bidId}?status=Awarded`,{signal});
