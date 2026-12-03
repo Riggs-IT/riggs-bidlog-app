@@ -33,7 +33,7 @@ test('editor loads directories in preview and allows local selections but never 
  assert.match(editor,/managementPreview/);
  assert.match(editor,/UNDER DEVELOPMENT · VIEW ONLY/);
  assert.match(editor,/record && author &&/);
- assert.match(editor,/!author \|\| conflict\) return/);
+ assert.match(editor,/!author \|\| conflict \|\| initializationLocked\) return/);
  assert.match(editor,/!inspector\}>/);
  const css=s('styles/10-active-projects.css');
  assert.match(css,/project-setup-management-preview::after/);

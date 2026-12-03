@@ -1,6 +1,9 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import useGcReference from './useGcReference.js';
 import FloatingEditorShell from './FloatingEditorShell.jsx';
+import BidLogConfirmDialog from './BidLogConfirmDialog.jsx';
+import ProjectBuildingRows from './ProjectBuildingRows.jsx';
+import {draftBuildingRows,draftBuildingValues,buildingCountNeedsReview,buildingsReadyForCreate,setupCreateVisible,setupCreateEnabled} from './projectSetupActions.mjs';
 import ProjectSetupIdentityPicker from './ProjectSetupIdentityPicker.jsx';
 import DesignTeamContactDetails from './DesignTeamContactDetails.jsx';
 import {GcProjectTeam,RiggsProjectTeam} from './ProjectSetupTeamSections.jsx';
@@ -12,7 +15,7 @@ import {applyDraftChanges,buildDraftChanges,currentAwardReference,mayAuthor,open
 const PROJECT_TYPES = ['Tilt','CIP','PRE','SITE','Other'];
 const PURPOSES = ['RET','OFF','PAR','IND','EDU','MED','RES','MIX','DAT','STG','SIDE'];
 
-export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabel='Drafts'}) {
+export default function ProjectSetupEditor({intent,user,onLeave,onSaved,onCreated,backLabel='Drafts'}) {
   const [record,setRecord] = useState(null);
   const [form,setForm] = useState(null);
   const [touched,setTouched] = useState(new Set());
@@ -41,6 +44,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
   const [conflict,setConflict] = useState(false);
   const [initialization,setInitialization]=useState(null);
   const [creationHold,setCreationHold]=useState(false);
+  const [createConfirm,setCreateConfirm]=useState(false);
   const initializationLocked=creationHold || Boolean(initialization?.enabled && initialization.lanes?.FORM19!=='ABSENT');
   const controller = useRef(null);
   const sequence = useRef(0);
@@ -53,6 +57,10 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
   const inspector = mayInspectSetup(user);
   const managementPreview = inspector && !author;
   const readiness=setupReadiness(form||{},directory);
+  const buildingRows=draftBuildingRows(form);
+  const buildingReview=buildingCountNeedsReview(form);
+  const showCreate=setupCreateVisible({record,form,author,directory,readiness,initialization,locked:initializationLocked});
+  const createEnabled=setupCreateEnabled({visible:showCreate,busy,dirty,uncertain,conflict,confirming:createConfirm});
   const {items:form140Options,error:form140Error}=useGcReference(inspector);
   const selectedForm140=useMemo(()=>{
     if (!form?.gcLookupId || !Array.isArray(form140Options)) return null;
@@ -202,25 +210,36 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
     if (!record?.setupId || !author) return;
     const abort=new AbortController();
     requestSetup(`/api/project-setups/authoring/drafts/${record.setupId}/initialization`,{signal:abort.signal})
-      .then(value=>{if (!abort.signal.aborted && value.setupId===record.setupId && typeof value.enabled==='boolean') setInitialization(value);})
+      .then(value=>{if (!abort.signal.aborted && value.setupId===record.setupId && typeof value.enabled==='boolean') setInitialization({...value,savedRevision:record.revision});})
       .catch(()=>{}); // old/unreleased bridge remains draft-only
     return ()=>abort.abort();
   },[record?.setupId,record?.revision,author]);
+  function changeBuildings(rows) {
+    if (!inspector || busy || uncertain || conflict || initializationLocked) return;
+    const values=draftBuildingValues(rows);
+    setForm(current=>({...current,...values}));
+    setTouched(previous=>new Set([...previous,'buildingNames','numberOfBuildings']));
+    setError(null);setNotice(null);
+  }
   async function initialize() {
-    if (busy||saving.current||dirty||uncertain||conflict||initializationLocked||!author||!initialization?.canCreate||!record) return;
-    if (!window.confirm('Create this project from the saved draft?')) return;
+    setCreateConfirm(false);
+    if (!createConfirm || saving.current || !setupCreateEnabled({visible:showCreate,busy,dirty,uncertain,conflict}) || !record) return;
     saving.current=true;setBusy(true);setError(null);
     try {
       const result=await requestSetup(`/api/project-setups/authoring/drafts/${record.setupId}/initialize`,{
         method:'POST',body:{operationId:createSetupOperationId(),expectedRevision:record.revision}});
       if (result.setupId!==record.setupId || result.lanes?.FORM19!=='VERIFIED') throw new Error('unverified');
-      setInitialization(result);onSaved?.(record.setupId);onLeave();
+      setInitialization(result);
     } catch {
       setCreationHold(true);setError('Project creation not confirmed. Do not submit again. Refresh the project status or contact administration.');
+      return;
     } finally {saving.current=false;setBusy(false);}
+    // Verified creation is not a normal draft close. The parent returns to Active Projects.
+    onCreated?.(record.setupId);
   }
   function leave() {
-    if (busy) return;
+    // The shared confirm dialog owns Escape while it is open.
+    if (busy || createConfirm) return;
     if ((dirty || uncertain) && !window.confirm(managementPreview ? 'Discard preview selections? Nothing has been saved.' : 'Leave with unsaved or unverified changes? Your last saved draft will remain available.')) return;
     onLeave();
   }
@@ -327,7 +346,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
     </div>;
   }
 
-  return <FloatingEditorShell eyebrow="PROJECT SETUP" title={record?.values.jobName || 'Project setup'}
+  return <><FloatingEditorShell eyebrow="PROJECT SETUP" title={record?.values.jobName || 'Project setup'}
     subtitle={managementPreview ? 'Management preview · selections are not saved' : record ? 'Project setup in progress' : 'Opening project setup'}
     backLabel={backLabel} onClose={leave} saving={busy}
     className={`bid-log-edit-drawer project-setup-editor${managementPreview ? " project-setup-management-preview" : ""}`} bodyClassName="bid-log-edit-body project-setup-body" scrollSurface
@@ -345,7 +364,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
           <span>{item.label}</span><small>{item.unverified?'Verify':item.filled?'Done':'To do'}</small>
         </button>)}
         <small className="project-setup-checklist-disclaimer">
-          {savedReadiness
+          {showCreate ? (dirty ? 'Save the draft before creating the project.' : 'Checklist complete. Create Project verifies the saved draft.') : savedReadiness
             ? `JIS blocked · ${savedReadiness.missingReviewFields.length} draft fields to review · ${savedReadiness.blockers.length} Form 19 integration checks`
             : readinessUnavailable ? 'Saved-revision readiness unavailable. Draft saves remain unchanged.'
             : 'Checking saved-revision readiness…'}
@@ -354,15 +373,15 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
     </div>}
     footer={<footer className="bid-log-edit-footer floating-editor-footer">
       <div className="floating-editor-footer-status">
-        <small>{managementPreview ? (dirty ? 'Preview selections · not saved' : 'View only · no submissions') : dirty?'Unsaved changes':record?'All changes saved':busy?'Opening draft…':'Draft not loaded'}</small>
+        <small>{managementPreview ? (dirty ? 'Preview selections · not saved' : 'View only · no submissions') : dirty?(showCreate?'Save draft before creating':'Unsaved changes'):record?'All changes saved':busy?'Opening draft…':'Draft not loaded'}</small>
       </div>
       <div className="bid-log-edit-footer-actions">
         {record && author && <>
-          {initialization?.enabled && <button type="button" className="bid-log-save-button" onClick={()=>void initialize()} disabled={busy||dirty||uncertain||conflict||initializationLocked||!initialization.canCreate}>Create Project</button>}
           <button type="button" className="secondary-button" onClick={()=>void save(false)} disabled={busy||conflict||initializationLocked}>
             {uncertain?'Retry exact save':'Save draft'}</button>
-          <button type="button" className="bid-log-save-button project-setup-save-close" onClick={()=>void save(true)} disabled={busy||conflict||initializationLocked}>
-            {busy?'Saving…':'Save & Close'}</button>
+          {showCreate ? <button type="button" className="bid-log-save-button project-setup-save-close" onClick={()=>setCreateConfirm(true)} disabled={!createEnabled}>
+            Create Project</button> : <button type="button" className="bid-log-save-button project-setup-save-close" onClick={()=>void save(true)} disabled={busy||conflict||initializationLocked}>
+            {busy?'Saving…':'Save & Close'}</button>}
         </>}
       </div></footer>}>
     {managementPreview && <div className="management-preview-notice management-preview-drawer-notice" role="note">
@@ -396,10 +415,18 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
               {input('jobName','Project name','text',{className:'project-setup-span-full'})}
               {select('jobType','Project type',PROJECT_TYPES)}
               {select('purpose','Purpose',PURPOSES)}
-              {input('numberOfBuildings','Building count','number')}
               <div className="bid-edit-field project-setup-contract-type-preview"><span>Contract type</span><strong>LOI</strong></div>
             </div>
-
+            <div className="cognito-general-buildings project-setup-buildings">
+              <ProjectBuildingRows rows={buildingRows} editable={inspector}
+                disabled={busy||uncertain||conflict||initializationLocked} onChange={changeBuildings}
+                onCancel={()=>changeBuildings([])} />
+              {buildingReview && <div className="bid-edit-message" role="status">
+                <span>Previously saved count: {form.numberOfBuildings ?? 'not supplied'}. Use the listed buildings to update it.</span>
+                <button type="button" className="secondary-button" onClick={()=>changeBuildings(buildingRows)}>Use listed buildings</button>
+              </div>}
+              {!buildingReview && !buildingsReadyForCreate(form) && <small className="cognito-general-note">Enter a name for each building before creating the project.</small>}
+            </div>
           </section>
           <section className="bid-edit-section project-setup-section" id="setup-section-location">
             {sectionHeading('LOCATION','Location & schedule')}
@@ -513,16 +540,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
                 {textarea('scope','Scope',{rows:5,className:'project-setup-span-full'})}
                 {textarea('keywords','Job keywords',{rows:3,className:'project-setup-span-full'})}
               </div>
-              <div className="cognito-general-buildings project-setup-buildings">
-                <div className="cognito-general-row-heading"><div><strong>Buildings</strong></div>
-                  <button type="button" className="secondary-button" onClick={()=>change('buildingNames',[...(form.buildingNames||[]),{cognitoRowId:null,name:''}])}
-                    disabled={(form.buildingNames||[]).length>=100}>Add building</button></div>
-                {(form.buildingNames||[]).map((row,index)=><div className="cognito-general-building" key={row.cognitoRowId || `new-${index}`}>
-                  <label className="bid-edit-field"><span>Building {index+1}</span><input value={row.name??''} maxLength={1000}
-                    onChange={event=>change('buildingNames',form.buildingNames.map((value,i)=>i===index?{...value,name:event.target.value}:value))}/></label>
-                  <button type="button" className="secondary-button" onClick={()=>change('buildingNames',form.buildingNames.filter((_,i)=>i!==index))}>Remove</button>
-                </div>)}
-              </div>
+
             </div>
             <div className="project-setup-scope-column project-setup-notes-section">
               <h4>Notes</h4>
@@ -550,5 +568,9 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,backLabe
         </section>
       </fieldset>
     </>}
-  </FloatingEditorShell>;
+  </FloatingEditorShell>
+    <BidLogConfirmDialog open={createConfirm} title="Create Project"
+      message={`Create ${record?.values?.jobName || 'this project'} from the saved draft? The project will move to Active Projects, and its group and folder will be provisioned.`}
+      confirmLabel="Create Project" onCancel={()=>setCreateConfirm(false)} onConfirm={()=>void initialize()} />
+  </>;
 }

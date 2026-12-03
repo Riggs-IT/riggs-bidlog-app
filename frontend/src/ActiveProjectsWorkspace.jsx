@@ -1036,7 +1036,12 @@ export default function ActiveProjectsWorkspace({
         key={setupIntent.setupId || `award:${setupIntent.originalBidLogId}`}
         intent={setupIntent} user={user}
         onLeave={() => {onSetupIntentChanged?.(null);setShowAwaiting(true);setSetupRefresh(v=>v+1);}}
-        onSaved={() => setSetupRefresh(v=>v+1)} />}
+        onSaved={() => setSetupRefresh(v=>v+1)}
+        onCreated={() => {
+          onSetupIntentChanged?.(null);setShowAwaiting(false);setShowCompleted(false);
+          setSearch('');setPmFilter(ALL);setTypeFilter(ALL);setPurposeFilter(ALL);setPeFilter(ALL);setSuperFilter(ALL);setGcFilter(ALL);setQuickFilter(null);
+          void loadUnnumbered({fresh:true});
+        }} />}
       {showAwaiting && canReadSetupSummary ? <ProjectSetupAwaitingPanel key={setupRefresh}
         onResume={onSetupIntentChanged ? setupId => onSetupIntentChanged({setupId}) : null} /> : <>
 

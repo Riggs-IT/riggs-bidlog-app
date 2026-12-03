@@ -26,5 +26,5 @@ test('navigation offers preview opening existing saved drafts without enabling a
  assert.match(workspace,/onResume=\{onSetupIntentChanged \?/);
  const editor=file('ProjectSetupEditor.jsx');
  assert.match(editor,/if \(!author && !selection\?\.setupId\)/);
- assert.match(editor,/if \(saving\.current \|\| busy \|\| !record \|\| !author \|\| conflict\) return/);
+ assert.match(editor,/if \(saving\.current \|\| busy \|\| !record \|\| !author \|\| conflict \|\| initializationLocked\) return/);
 });
