@@ -1,4 +1,5 @@
 import {modalBackdropProps} from './modalBackdrop.mjs';
+import RiggsApplicationMenu from './RiggsApplicationMenu.jsx';
 import {visibleProjects,visibleProjectRelated,isHiddenProject,isHiddenProjectName} from './projectVisibility.mjs';
 import {DATA_UPDATED_MESSAGE, DATA_UPDATING_MESSAGE, DATA_REFRESH_FAILED_MESSAGE, hasCacheReadProblem} from './refreshFeedback.js';
 import {PASSIVE_IDLE_WINDOW_MS} from './browserFreshness.js';
@@ -5555,9 +5556,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand-area">
           <div className="brand">
-            <div className="brand-mark">
-              R
-            </div>
+            <RiggsApplicationMenu />
 
             <div className="brand-copy">
               <strong>Bid Log</strong>

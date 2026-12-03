@@ -2024,3 +2024,110 @@ h2 {
   .topbar-actions .signout-button span { display: none; }
   .topbar-actions .signout-icon { display: block; }
 }
+
+/* Riggs app launcher — existing shell and theme, independent app sessions. */
+.brand-mark.riggs-app-launcher {
+  flex: 0 0 auto;
+  padding: 0;
+  background: transparent;
+  color: var(--topbar-text);
+}
+.brand-mark.riggs-app-launcher:hover {
+  background: var(--topbar-control-hover-bg);
+  border-color: var(--topbar-control-hover-border);
+}
+.riggs-app-launcher:focus-visible,
+.riggs-app-menu button:focus-visible,
+.riggs-app-menu a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.riggs-app-menu {
+  position: fixed;
+  inset: 0 auto 0 0;
+  margin: 0;
+  width: min(320px, 90vw);
+  max-width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100%;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.riggs-app-menu[open] {
+  animation: riggs-app-menu-enter 160ms ease-out;
+}
+.riggs-app-menu::backdrop {
+  background: rgb(0 0 0 / 0.48);
+}
+.riggs-app-menu-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 24px 20px 20px;
+  border-bottom: 1px solid var(--border);
+}
+.riggs-app-menu-header h2 {
+  margin: 0 0 5px;
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--text-strong);
+}
+.riggs-app-menu-header span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.riggs-app-menu-close {
+  flex: 0 0 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 23px;
+  line-height: 1;
+}
+.riggs-app-menu-close:hover {
+  background: var(--surface-3);
+  border-color: var(--border);
+}
+.riggs-app-menu-links {
+  display: grid;
+  gap: 6px;
+  padding: 14px 12px;
+}
+.riggs-app-menu-links a,
+.riggs-app-menu-links a:visited {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 12px;
+  min-height: 48px;
+  border-radius: 6px;
+  text-decoration: none;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+.riggs-app-menu-links a:hover {
+  background: var(--surface-3);
+}
+.riggs-app-menu-links a span:last-child {
+  color: var(--muted);
+  font-size: 16px;
+}
+@keyframes riggs-app-menu-enter {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .riggs-app-menu[open] { animation: none; }
+}

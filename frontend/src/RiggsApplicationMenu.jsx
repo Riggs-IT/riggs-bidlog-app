@@ -1,0 +1,49 @@
+import {useId, useRef, useState} from 'react';
+import {modalBackdropProps} from './modalBackdrop.mjs';
+
+// A launcher, not a cross-application authorization mechanism. Keep existing
+// apps independently authenticated until their eventual Portal integration.
+const APPLICATIONS = Object.freeze([
+  Object.freeze({key: 'operations', label: 'Operations', href: 'https://operations.riggscompanies.com/'}),
+]);
+
+export default function RiggsApplicationMenu() {
+  const dialog = useRef(null);
+  const opener = useRef(null);
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  function show() {
+    if (!dialog.current || dialog.current.open) return;
+    dialog.current.showModal();
+    setOpen(true);
+  }
+  function close() {
+    if (dialog.current?.open) dialog.current.close();
+    setOpen(false);
+    opener.current?.focus();
+  }
+  return <>
+    <button ref={opener} className="brand-mark riggs-app-launcher" type="button"
+      aria-label="Open Riggs applications" aria-haspopup="dialog" aria-expanded={open}
+      aria-controls={id} title="Riggs applications" onClick={show}>R</button>
+    <dialog ref={dialog} id={id} className="riggs-app-menu" aria-labelledby={`${id}-title`}
+      onClose={() => setOpen(false)}
+      {...modalBackdropProps(close, {native: true})}
+      onCancel={event => {event.preventDefault(); event.stopPropagation(); close();}}
+      onKeyDown={event => {if (event.key === 'Escape') {event.preventDefault(); event.stopPropagation(); close();}}}>
+      <header className="riggs-app-menu-header">
+        <div>
+          <h2 id={`${id}-title`}>Riggs Applications</h2>
+          <span>Currently in Bid Log</span>
+        </div>
+        <button className="riggs-app-menu-close" type="button" aria-label="Close applications" title="Close applications" onClick={close}>×</button>
+      </header>
+      <nav className="riggs-app-menu-links" aria-label="Riggs applications">
+        {APPLICATIONS.map(app => <a key={app.key} href={app.href} target="_blank" rel="noopener noreferrer"
+          title={`Open ${app.label} in a new tab`} onClick={close}>
+          <span>{app.label}</span><span aria-hidden="true">↗</span>
+        </a>)}
+      </nav>
+    </dialog>
+  </>;
+}
