@@ -22,13 +22,25 @@ export async function listDocuments(setupId,{signal,request=requestSetup}={}){
   return validateDocuments(await request(documentPath(setupId),{signal}),setupId);
 }
 function filenameHeader(name){return btoa(String.fromCharCode(...new TextEncoder().encode(supplierName(name)))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');}
-export async function uploadDocument(setupId,category,file,{op=createSetupOperationId(),fetcher=fetch}={}){
+export function acceptedFilename(requested,actual){
+  supplierName(requested);supplierName(actual);
+  if(requested===actual)return true;
+  const stem=[...requested.slice(0,-4)].slice(0,173).join('');
+  return Array.from({length:99},(_,i)=>`${stem}_${String(i+1).padStart(2,'0')}${requested.slice(-4)}`).includes(actual);
+}
+export async function cancelDocument(setupId,op,{request=requestSetup}={}){
+  if(!validId(op))throw Error('Invalid upload identity.');
+  const r=await request(`${documentPath(setupId)}/${op}/cancel`,{method:'POST',body:{}});
+  if(r.setupId!==setupId||r.operationId!==op||!['CANCELLED','TOO_LATE'].includes(r.result))throw Error('Invalid cancellation receipt.');
+  return r.result;
+}
+export async function uploadDocument(setupId,category,file,{op=createSetupOperationId(),fetcher=fetch,signal}={}){
   if(!SUPPLIER_CATEGORIES.has(category)||!validId(op)||!file||!Number.isSafeInteger(file.size)||file.size<1||file.size>MAX_SUPPLIER_PDF)throw Error('Choose a PDF up to 20 MiB.');
   const name=supplierName(file.name);
-  const r=await fetcher(`${documentPath(setupId)}/${category}/${op}`,{method:'POST',body:file,credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'Accept':'application/json','Content-Type':'application/pdf','X-Riggs-Setup-Write':'1','X-Riggs-Document-Name':filenameHeader(name)}});
-  if(!r.ok)throw Error('Upload outcome not verified. Refresh documents; do not resend an uncertain upload.');
+  const r=await fetcher(`${documentPath(setupId)}/${category}/${op}`,{method:'POST',body:file,credentials:'same-origin',cache:'no-store',redirect:'error',...(signal?{signal}:{}),headers:{'Accept':'application/json','Content-Type':'application/pdf','X-Riggs-Setup-Write':'1','X-Riggs-Document-Name':filenameHeader(name)}});
+  if(!r.ok)throw Error('Upload outcome not verified. Do not resend an uncertain upload.');
   const body=await r.json();const row=validateDocument(body?.document);
-  if(body.setupId!==setupId||row.operationId!==op||row.category!==category||row.name!==name||row.size!==file.size)throw Error('Upload receipt mismatch. Do not resend.');
+  if(body.setupId!==setupId||row.operationId!==op||row.category!==category||!acceptedFilename(name,row.name)||row.size!==file.size)throw Error('Upload receipt mismatch. Do not resend.');
   return row;
 }
 export function downloadPath(setupId,row){

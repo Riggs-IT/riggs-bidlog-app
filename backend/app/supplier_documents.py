@@ -27,6 +27,13 @@ def filename(value):
     return value
 
 
+def accepted_filename(requested,actual):
+    try:
+        filename(requested);filename(actual)
+        return actual==requested or any(actual==requested[:-4][:173]+f'_{n:02d}'+requested[-4:] for n in range(1,100))
+    except ValueError:return False
+
+
 def decode_name(raw):
     try:
         if not isinstance(raw,str) or not 0<len(raw)<=1024 or '=' in raw:raise ValueError()
@@ -81,7 +88,7 @@ def supplier_request(sid,actor,*,op=None,category=None,name=None,data=None):
         if body.get('setupId')!=str(sid):raise data_api.DataAPIInvalidResponse('Invalid supplier scope')
         if is_upload:
             row=safe_metadata(body.get('document'))
-            if row['operationId']!=str(op) or row['category']!=category or row['name']!=name or row['size']!=len(data):raise data_api.DataAPIInvalidResponse('Invalid supplier receipt')
+            if row['operationId']!=str(op) or row['category']!=category or not accepted_filename(name,row['name']) or row['size']!=len(data):raise data_api.DataAPIInvalidResponse('Invalid supplier receipt')
             return {'setupId':str(sid),'document':row}
         rows=body.get('documents')
         if not isinstance(rows,list) or len(rows)>1000:raise data_api.DataAPIInvalidResponse('Invalid supplier list')
@@ -89,6 +96,19 @@ def supplier_request(sid,actor,*,op=None,category=None,name=None,data=None):
         if len({r['operationId'] for r in rows})!=len(rows):raise data_api.DataAPIInvalidResponse('Duplicate supplier receipt')
         return {'setupId':str(sid),'documents':rows}
     except httpx.HTTPError:raise data_api.DataAPIUnavailable('Supplier request unverified; do not retry an uncertain upload') from None
+
+
+def supplier_cancel(sid,actor,op):
+    scope(sid,op)
+    if type(actor) is not int or actor<=0:raise data_api.DataAPIRequestRejected(422,'project_setup_invalid_request')
+    headers=data_api._request_headers(include_service_auth=True,actor_eid=actor)
+    try:
+        r=data_api._get_http_client().request('POST',path(sid)+f'/{op}/cancel',headers=headers,json={})
+        response_failure(r);body=data_api._json_object(r,operation='Supplier cancellation')
+        if body!={'setupId':str(sid),'operationId':str(op),'result':body.get('result')} or body.get('result') not in ('CANCELLED','TOO_LATE'):
+            raise data_api.DataAPIInvalidResponse('Invalid cancellation receipt')
+        return body
+    except httpx.HTTPError:raise data_api.DataAPIUnavailable('Supplier cancellation unverified') from None
 
 
 def supplier_download(sid,actor,op):
@@ -136,6 +156,11 @@ def register_supplier_routes(router):
     def listing(setup_id:UUID,user:CurrentUser=Depends(active_project_editor)):
         scope(setup_id)
         return _respond(lambda:supplier_request(setup_id,user.eid))
+
+    @router.post('/{setup_id}/supplier-documents/{operation_id}/cancel')
+    def cancel(setup_id:UUID,operation_id:UUID,request:Request,user:CurrentUser=Depends(active_project_editor)):
+        _same_origin_write(request,'application/json');scope(setup_id,operation_id)
+        return _respond(lambda:supplier_cancel(setup_id,user.eid,operation_id))
 
     @router.post('/{setup_id}/supplier-documents/{category}/{operation_id}')
     async def upload(setup_id:UUID,category:str,operation_id:UUID,request:Request,user:CurrentUser=Depends(active_project_editor)):

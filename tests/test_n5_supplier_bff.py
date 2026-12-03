@@ -40,3 +40,11 @@ class Tests(unittest.TestCase):
   with httpx.Client(base_url='https://mock.invalid',transport=httpx.MockTransport(send)) as c,patch.object(data_api,'_get_http_client',return_value=c),patch.object(data_api,'_request_headers',return_value={'X-Riggs-User-EID':'2021'}):
    with self.assertRaises(data_api.DataAPIUnavailable):d.supplier_request(SID,2021,op=self.op,category='primaryConcreteFiles',name='a.pdf',data=PDF)
   self.assertEqual(len(calls),1)
+
+ def test_cancel_route_and_origin(self):
+  with patch.object(d,'supplier_cancel',return_value={'setupId':str(SID),'operationId':str(self.op),'result':'CANCELLED'}) as relay:
+   h={'X-Riggs-Setup-Write':'1'};path=self.path+'/'+str(self.op)+'/cancel'
+   r=self.client.post(path,headers=h,json={});self.assertEqual(r.status_code,200,r.text);relay.assert_called_once_with(SID,2021,self.op)
+   r=self.client.post(path,headers={**h,'Sec-Fetch-Site':'cross-site'},json={});self.assertEqual(r.status_code,403)
+ def test_suffix_contract(self):
+  self.assertTrue(d.accepted_filename('a.pdf','a_01.pdf'));self.assertFalse(d.accepted_filename('a.pdf','b.pdf'))

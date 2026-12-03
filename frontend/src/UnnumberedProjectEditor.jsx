@@ -64,9 +64,9 @@ export default function UnnumberedProjectEditor({setupId,user,onLeave,onSaved,on
     return ()=>abort.abort();
   },[setupId,cycle]);
   useEffect(()=>{if(!dirty&&!uncertain&&!metricsDirty&&!metricReview&&!additionalDirty&&!additionalSaving&&!externalDirty&&!externalSaving&&!teamSaving&&!documentBusy)return;const warn=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return ()=>window.removeEventListener('beforeunload',warn);},[dirty,uncertain,metricsDirty,metricReview,additionalDirty,additionalSaving,externalDirty,externalSaving,teamSaving,documentBusy]);
-  const canEdit=author&&detail?.writeEnabled===true&&!busy&&!uncertain&&!metricsState.saving&&!additionalSaving&&!externalSaving&&!teamSaving&&!documentBusy;
-  const canEditMetrics=author&&metricsState.snapshot?.canEdit===true&&!busy&&!metricsState.loading&&!metricsState.saving&&!metricReview&&!uncertain&&!additionalSaving&&!externalSaving&&!teamSaving&&!documentBusy;
-  const canSave=(dirty||metricsDirty)&&(!dirty||canEdit)&&(!metricsDirty||canEditMetrics)&&!busy&&!metricReview&&!uncertain&&!additionalSaving&&!externalSaving&&!teamSaving&&!documentBusy&&!metricsState.saving;
+  const canEdit=author&&detail?.writeEnabled===true&&!busy&&!uncertain&&!metricsState.saving&&!additionalSaving&&!externalSaving&&!teamSaving;
+  const canEditMetrics=author&&metricsState.snapshot?.canEdit===true&&!busy&&!metricsState.loading&&!metricsState.saving&&!metricReview&&!uncertain&&!additionalSaving&&!externalSaving&&!teamSaving;
+  const canSave=(dirty||metricsDirty)&&(!dirty||canEdit)&&(!metricsDirty||canEditMetrics)&&!busy&&!metricReview&&!uncertain&&!additionalSaving&&!externalSaving&&!teamSaving&&!metricsState.saving;
   const getValue=f=>Object.hasOwn(values,f.key)?values[f.key]:referenceValue(f);
   function change(field,value){if(canEdit&&field.editable){
     const contacts=field.key==='gcLookupId'&&value!==field.selectionId?detail.fields.filter(f=>f.section==='gc'&&f.editable&&getValue(f)):[];
@@ -74,8 +74,8 @@ export default function UnnumberedProjectEditor({setupId,user,onLeave,onSaved,on
     setValues(old=>({...old,...Object.fromEntries(contacts.map(f=>[f.key,''])),[field.key]:value}));setNotice(null);
   }}
   function cancelBuildingEdit(field){if(canEdit&&field.editable)setValues(old=>cancelEmptyBuildingDraft(old,field));}
-  function close(){if(busy||saving.current||metricsState.saving||additionalSaving||externalSaving||teamSaving||documentBusy)return;if((dirty||uncertain||metricsDirty||metricReview||additionalDirty||externalDirty)&&!window.confirm('Discard unsaved changes?'))return;onLeave();}
-  function reload(){if(busy||saving.current||metricsState.saving||additionalSaving||externalSaving||teamSaving||documentBusy)return;if((dirty||uncertain&&!!detail||metricsDirty||metricReview||additionalDirty||externalDirty)&&!window.confirm('Refresh the project and discard unsaved local changes? Saved changes will remain saved.'))return;setBusy(true);void metricsEditor.load({force:true});if(inspector)void refreshGcDirectory();void Promise.resolve().then(()=>onRefresh?.()).catch(()=>{});setCycle(v=>v+1);}
+  function close(){if(busy||saving.current||metricsState.saving||additionalSaving||externalSaving||teamSaving)return;if((dirty||uncertain||metricsDirty||metricReview||additionalDirty||externalDirty)&&!window.confirm('Discard unsaved changes?'))return;onLeave();}
+  function reload(){if(busy||saving.current||metricsState.saving||additionalSaving||externalSaving||teamSaving)return;if((dirty||uncertain&&!!detail||metricsDirty||metricReview||additionalDirty||externalDirty)&&!window.confirm('Refresh the project and discard unsaved local changes? Saved changes will remain saved.'))return;setBusy(true);void metricsEditor.load({force:true});if(inspector)void refreshGcDirectory();void Promise.resolve().then(()=>onRefresh?.()).catch(()=>{});setCycle(v=>v+1);}
   async function save(){
     if(!canSave||saving.current)return;
     let changes={};
@@ -104,12 +104,12 @@ export default function UnnumberedProjectEditor({setupId,user,onLeave,onSaved,on
     }finally{saving.current=false;setBusy(false);}
   }
   function reloadMetrics(){
-    if(busy||saving.current||metricsState.saving||additionalSaving||externalSaving||teamSaving||documentBusy)return;
+    if(busy||saving.current||metricsState.saving||additionalSaving||externalSaving||teamSaving)return;
     if((metricsDirty||metricReview)&&!window.confirm('Reload saved quantities? Your unsaved quantity edits will be replaced. No write will be repeated.'))return;
     void metricsEditor.load({force:true});
   }
   function discardChanges(){
-    if(busy||saving.current||metricsState.saving||additionalSaving||externalSaving||teamSaving||documentBusy||uncertain||metricsState.unresolved)return;
+    if(busy||saving.current||metricsState.saving||additionalSaving||externalSaving||teamSaving||uncertain||metricsState.unresolved)return;
     if(!window.confirm('Discard all unsaved edits? Changes that already saved will stay saved.'))return;
     setValues({});metricsEditor.discard();setError(null);setNotice(null);
   }
@@ -151,7 +151,7 @@ export default function UnnumberedProjectEditor({setupId,user,onLeave,onSaved,on
         :id==='basics'?<div className="bid-edit-grid active-project-core-grid">{['jobName','jobType','purpose','contractFlag'].map(key=>namedField(key))}</div>
         :id==='location'?<div className="bid-edit-grid active-project-location-grid">{['streetAddress','cityStateZip','anticipatedStartDate','estimatedDurationMonths'].map(key=>namedField(key))}</div>
         :id==='metrics'?<ProjectMetricsFields state={metricsState} editor={metricsEditor} canEdit={author}
-          blocked={busy||uncertain||additionalSaving||externalSaving||teamSaving||documentBusy}
+          blocked={busy||uncertain||additionalSaving||externalSaving||teamSaving}
           reference={{squareFootage:byKey.get('squareFootageSF')?.value,cubicYards:byKey.get('cubicYardsCY')?.value}}
           onReload={reloadMetrics}/>
         :id==='parties'?<div className="active-project-parties-grid">
@@ -169,8 +169,8 @@ export default function UnnumberedProjectEditor({setupId,user,onLeave,onSaved,on
           {contactCard('architectLookupId','Architect of record','architectEmail',['architectAddress'])}
           {contactCard('structuralEngineerLookupId','Structural engineer of record','structuralEngineerEmail',['structuralEngineerAddress'])}
         </div></div>
-        :id==='riggs'?<ActiveProjectOfficeTeam roles={officeRoles} disabled={busy||uncertain||metricsState.saving||additionalSaving||externalSaving||teamSaving||documentBusy} onChange={(key,value)=>{const field=byKey.get(key);if(field)change(field,value);}}/>
-        :id==='gc'?<ActiveProjectGcTeam contacts={contacts} disabled={busy||uncertain||metricsState.saving||additionalSaving||externalSaving||teamSaving||documentBusy} onChange={changeContacts}/>
+        :id==='riggs'?<ActiveProjectOfficeTeam roles={officeRoles} disabled={busy||uncertain||metricsState.saving||additionalSaving||externalSaving||teamSaving} onChange={(key,value)=>{const field=byKey.get(key);if(field)change(field,value);}}/>
+        :id==='gc'?<ActiveProjectGcTeam contacts={contacts} disabled={busy||uncertain||metricsState.saving||additionalSaving||externalSaving||teamSaving} onChange={changeContacts}/>
         :id==='scope'?<div className="active-project-scope-grid">
           <div className="active-project-scope-column"><h4>Scope & requirements</h4>
             {namedField('scope')}<div className="active-project-scope-flags">{namedField('leed')}{namedField('ndaRequired')}</div>
@@ -183,10 +183,10 @@ export default function UnnumberedProjectEditor({setupId,user,onLeave,onSaved,on
     </ActiveProjectSection>;
   }
   return <FloatingEditorShell eyebrow={author&&detail?.writeEnabled?"ACTIVE PROJECT":"ACTIVE PROJECT · VIEW ONLY"} title={detail?.jobName||'Opening project…'} subtitle={detail?'Job number pending':null}
-    backLabel="Back to Projects" onClose={close} saving={busy||metricsState.saving||additionalSaving||externalSaving||teamSaving||documentBusy} className="bid-log-edit-drawer active-project-edit-drawer project-setup-editor" bodyClassName="bid-log-edit-body project-setup-body" scrollSurface
-    headerActions={detail?<ActiveProjectHeaderControls rootRef={root} onRefresh={reload} busy={busy&&!saving.current} disabled={busy||metricsState.saving||additionalSaving||externalSaving||teamSaving||documentBusy}/>:null}
+    backLabel="Back to Projects" onClose={close} saving={busy||metricsState.saving||additionalSaving||externalSaving||teamSaving} className="bid-log-edit-drawer active-project-edit-drawer project-setup-editor" bodyClassName="bid-log-edit-body project-setup-body" scrollSurface
+    headerActions={detail?<ActiveProjectHeaderControls rootRef={root} onRefresh={reload} busy={busy&&!saving.current} disabled={busy||metricsState.saving||additionalSaving||externalSaving||teamSaving}/>:null}
     footer={detail&&author&&detail.writeEnabled?<ActiveProjectFooter footerRef={footerRef} saving={busy&&saving.current||metricsState.saving} dirty={dirty||metricsDirty} teamDirty={additionalDirty||externalDirty} review={uncertain||metricReview}
-      canDiscard={!busy&&!uncertain&&!metricsState.unresolved&&!metricsState.saving&&!additionalSaving&&!externalSaving&&!teamSaving&&!documentBusy&&(dirty||metricsDirty||metricReview)} canSave={canSave} onDiscard={discardChanges} onSave={()=>void save()}/>:null}>
+      canDiscard={!busy&&!uncertain&&!metricsState.unresolved&&!metricsState.saving&&!additionalSaving&&!externalSaving&&!teamSaving&&(dirty||metricsDirty||metricReview)} canSave={canSave} onDiscard={discardChanges} onSave={()=>void save()}/>:null}>
     {busy&&!detail&&<div className="bid-edit-message" role="status">Loading latest project values…</div>}
     {error&&<div className="bid-edit-message error" role="alert">{error} {!detail&&<button type="button" className="secondary-button" disabled={busy} onClick={reload}>Retry</button>}</div>}
     <ActionToast message={notice?.message} type={notice?.type} style={{bottom:toastBottom}} onDismiss={()=>setNotice(null)}/>
@@ -202,11 +202,11 @@ export default function UnnumberedProjectEditor({setupId,user,onLeave,onSaved,on
         riggs={renderSection(GROUPS[5])} gc={renderSection(GROUPS[6])}
         staffing={<ActiveProjectSection sectionId="fieldTeam" kicker="TEAM" title="Field Team" initiallyOpen>
           <ProjectFieldTeam projectName={detail.jobName} setupId={setupId} reloadKey={cycle} canSaveStaffing={author} anticipatedStart={byKey.get('anticipatedStartDate')?.value}
-            duration={byKey.get('estimatedDurationMonths')?.value} canInspect={inspector} blocked={busy||metricsState.saving||uncertain||additionalSaving||externalSaving||teamSaving||documentBusy}/>
+            duration={byKey.get('estimatedDurationMonths')?.value} canInspect={inspector} blocked={busy||metricsState.saving||uncertain||additionalSaving||externalSaving||teamSaving}/>
         </ActiveProjectSection>}
         additional={<ActiveProjectSection sectionId="additionalMembers" kicker="TEAM" title="Additional Team" initiallyOpen>
           <ProjectTeamPopup projectName={detail.jobName} internalAvailable={inspector}
-            canEdit={author} blocked={busy||metricsState.saving||additionalSaving||externalSaving||teamSaving||documentBusy}
+            canEdit={author} blocked={busy||metricsState.saving||additionalSaving||externalSaving||teamSaving}
             internalDirty={additionalDirty} externalDirty={externalDirty}
             internalSaving={additionalSaving} externalSaving={externalSaving} onCombinedSavingChange={setTeamSaving}
             internal={<ActiveProjectAdditionalMembers setupId={setupId} canEdit={author} canInspect={inspector}
@@ -217,6 +217,6 @@ export default function UnnumberedProjectEditor({setupId,user,onLeave,onSaved,on
               reloadKey={cycle} onDirtyChange={setExternalDirty} onSavingChange={setExternalSaving}/>}/>
         </ActiveProjectSection>}
         scope={renderSection(GROUPS[7])}
-        reference={<><ActiveProjectReferenceSections fields={detail.fields} renderField={(key,compact=false)=>key.endsWith('Files')&&documents.available?<div key={key}>{renderField(byKey.get(key),compact)}<SupplierDocumentCell setupId={setupId} category={key} model={documents} blocked={busy||uncertain||metricsState.saving||additionalSaving||externalSaving||teamSaving||dirty||metricsDirty||additionalDirty||externalDirty}/></div>:renderField(byKey.get(key),compact)}/>{renderSection(GROUPS[14])}</>}/></>}
+        reference={<><ActiveProjectReferenceSections fields={detail.fields} renderField={(key,compact=false)=>key.endsWith('Files')&&documents.available?<SupplierDocumentCell key={key} setupId={setupId} category={key} model={documents} legacy={Array.isArray(byKey.get(key)?.value)&&byKey.get(key).value.length?renderField(byKey.get(key),compact):null} blocked={busy||uncertain||metricsState.saving||additionalSaving||externalSaving||teamSaving||dirty||metricsDirty||additionalDirty||externalDirty}/>:renderField(byKey.get(key),compact)}/>{renderSection(GROUPS[14])}</>}/></>}
   </FloatingEditorShell>;
 }

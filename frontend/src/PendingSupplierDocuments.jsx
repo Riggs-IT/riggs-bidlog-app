@@ -1,59 +1,102 @@
 import {useEffect,useRef,useState} from 'react';
-import {SUPPLIER_CATEGORIES,MAX_SUPPLIER_PDF,listDocuments,uploadDocument,downloadPath,supplierName} from './supplierDocuments.mjs';
+import {SUPPLIER_CATEGORIES,MAX_SUPPLIER_PDF,listDocuments,uploadDocument,cancelDocument,downloadPath,supplierName} from './supplierDocuments.mjs';
 import {createSetupOperationId} from './projectSetupAuthoring.mjs';
+import './PendingSupplierDocuments.css';
 
-// One shared load and upload lane for all seven cells; no automatic POST replay.
+// One bounded transfer lane, independent of ordinary editor controls. Cancel is
+// acknowledged by SQL before ARM; aborting a request alone is NOT cancellation.
 export function useSupplierDocuments(setupId,capability,cycle,onBusyChange){
   const available=capability?.available===true;
-  const [rows,setRows]=useState(null),[error,setError]=useState(null),[loading,setLoading]=useState(false),[uploading,setUploading]=useState(false),[attempt,setAttempt]=useState(null),[reload,setReload]=useState(0);
-  const inFlight=useRef(false);
+  const [rows,setRows]=useState(null),[error,setError]=useState(null),[loading,setLoading]=useState(false),[active,setActive]=useState(null),[attempt,setAttempt]=useState(null);
+  const transfer=useRef(null),scope=useRef(setupId);scope.current=setupId;
+  const update=(job,patch)=>{Object.assign(job,patch);if(scope.current===job.setupId&&transfer.current===job)setActive({...job});};
+  async function readback(sid){const r=await listDocuments(sid);if(scope.current===sid)setRows(r);return r;}
   useEffect(()=>{
-    if(!available){setRows(null);setError(null);return;}
-    const abort=new AbortController();setLoading(true);setRows(null);setError(null);
-    listDocuments(setupId,{signal:abort.signal}).then(r=>{if(!abort.signal.aborted)setRows(r);}).catch(()=>{if(!abort.signal.aborted)setError('Unable to read verified document receipts.');}).finally(()=>{if(!abort.signal.aborted)setLoading(false);});
-    return ()=>abort.abort();
-  },[setupId,available,cycle,reload]);
-  async function upload(category,file){
-    if(inFlight.current||!available||capability.canUpload!==true||loading||!rows||rows.some(r=>r.state!=='VERIFIED')||attempt)return false;
-    let op;
-    try{supplierName(file.name);if(!file.size||file.size>MAX_SUPPLIER_PDF||!SUPPLIER_CATEGORIES.has(category))throw Error('Choose a PDF up to 20 MiB.');op=createSetupOperationId();}catch(e){setError(e.message);return false;}
-    inFlight.current=true;setUploading(true);onBusyChange?.(true);setError(null);
+    setRows(null);
+    if(!available){setLoading(false);return;}
+    const controller=new AbortController();setLoading(true);
+    listDocuments(setupId,{signal:controller.signal}).then(r=>{if(!controller.signal.aborted)setRows(r);}).catch(()=>{if(!controller.signal.aborted)setError('Document list unavailable.');}).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
+    return ()=>controller.abort();
+  },[setupId,available,cycle]);
+  useEffect(()=>{setAttempt(null);setError(null);},[setupId,available]);
+  const unresolved=rows?.some(r=>r.state==='ARMED'||r.state==='OBSERVED')===true;
+  // Passive status refresh only while a receipt is unresolved; no resend.
+  useEffect(()=>{
+    if(!available||(!attempt&&!unresolved))return;
+    let stopped=false,timer,checks=0;const poll=async()=>{
+      try{const current=await listDocuments(setupId);if(stopped)return;setRows(current);
+        if(attempt&&current.some(r=>r.operationId===attempt.op&&r.state==='VERIFIED')){setAttempt(null);setError(null);return;}
+      }catch{/* preserve last verified view */}
+      if(!stopped&&++checks<24)timer=setTimeout(poll,5000);
+    };timer=setTimeout(poll,5000);return()=>{stopped=true;clearTimeout(timer);};
+  },[setupId,available,attempt,unresolved]);
+  async function cancel(job,automatic=false){
+    if(job.cancelled||job.cancelling)return false;
+    update(job,{cancelling:true,status:'Cancelling…'});
     try{
-      const receipt=await uploadDocument(setupId,category,file,{op});
-      setRows(old=>[receipt,...(old||[]).filter(r=>r.operationId!==receipt.operationId)]);
-      if(receipt.state!=='VERIFIED')setError('Document is held for review. No additional upload will be sent.');
+      const result=await cancelDocument(job.setupId,job.op);
+      if(result==='CANCELLED'){
+        update(job,{cancelled:true,status:'Cancelled'});job.controller.abort();
+        if(scope.current===job.setupId){setAttempt(null);setError(automatic?'Upload did not complete. You can select the file again.':null);}
+        return true;
+      }
+      update(job,{tooLate:true,status:'Finishing upload…'});return false;
+    }catch{
+      update(job,{status:'Checking upload…'});
+      if(scope.current===job.setupId)setError('Cancellation could not be verified. The original upload may still complete.');
+      return false;
+    }finally{update(job,{cancelling:false});}
+  }
+  async function upload(category,file){
+    if(transfer.current||!available||capability.canUpload!==true||loading||!rows||rows.some(r=>r.state!=='VERIFIED')||attempt)return false;
+    let op;try{supplierName(file.name);if(!file.size||file.size>MAX_SUPPLIER_PDF||!SUPPLIER_CATEGORIES.has(category))throw Error('Choose a PDF up to 20 MiB.');op=createSetupOperationId();}
+    catch(e){setError(e.message);return false;}
+    const job={setupId,op,category,name:file.name,controller:new AbortController(),status:'Uploading…',cancelled:false,cancelling:false,tooLate:false};
+    transfer.current=job;setActive({...job});onBusyChange?.(true);setError(null);
+    try{
+      const receipt=await uploadDocument(setupId,category,file,{op,signal:job.controller.signal});
+      if(scope.current===setupId){setRows(old=>[receipt,...(old||[]).filter(r=>r.operationId!==op)]);if(receipt.state!=='VERIFIED')setError('This file requires review.');}
       return receipt.state==='VERIFIED';
     }catch{
-      // An HTTP failure is not evidence of a failed provider mutation. Keep
-      // the exact operation ID visible; list reload is read-only.
-      setAttempt({op,category,name:file.name});setError('Upload not verified. Refresh documents and review the operation. Do not upload it again.');
+      // Atomically close an unarmed request instead of leaving a client-only
+      // lock after a benign validation/collision failure. If ARM won, preserve it.
+      if(!job.cancelled&&!job.tooLate&&!job.cancelling)await cancel(job,true);
+      if(!job.cancelled){
+        let current=null;try{current=await readback(setupId);}catch{}
+        if(scope.current===setupId){
+          const receipt=current?.find(r=>r.operationId===op);
+          if(receipt?.state==='VERIFIED'){setError(null);return true;}
+          if(!receipt)setAttempt({op,category,name:file.name});
+          setError('Upload outcome requires review. No second file was sent.');
+        }
+      }
       return false;
-    }finally{inFlight.current=false;setUploading(false);onBusyChange?.(false);}
+    }finally{
+      if(transfer.current===job){transfer.current=null;setActive(null);onBusyChange?.(false);}
+    }
   }
-  // A subsequent readback of VERIFIED is the only automatic resolution.
-  useEffect(()=>{if(attempt&&rows?.some(r=>r.operationId===attempt.op&&r.state==='VERIFIED')){setAttempt(null);setError(null);}},[attempt,rows]);
-  return {available,rows,loading,error,uploading,attempt,canUpload:available&&capability.canUpload===true&&!loading&&!uploading&&!!rows&&!attempt&&!rows.some(r=>r.state!=='VERIFIED'),upload,refresh:()=>{if(!inFlight.current)setReload(v=>v+1);}};
+  return {available,rows,loading,error,active,attempt,canUpload:available&&capability.canUpload===true&&!loading&&!active&&!!rows&&!attempt&&!rows.some(r=>r.state!=='VERIFIED'),upload,cancel:()=>{const job=transfer.current;if(job&&!job.tooLate)void cancel(job);}};
 }
 
-export function SupplierDocumentCell({setupId,category,model,blocked}){
-  const [file,setFile]=useState(null);const [localError,setLocalError]=useState(null);const input=useRef(null);
+export function SupplierDocumentCell({setupId,category,model,blocked,legacy}){
+  const input=useRef(null);
   const rows=(model.rows||[]).filter(r=>r.category===category);
+  const active=model.active?.category===category?model.active:null;
   if(!model.available)return null;
   const disabled=blocked||!model.canUpload;
-  return <div className="bid-edit-field wide n5-supplier-documents">
-    <small className="muted">Dropbox originals</small>
-    {model.loading?<small role="status">Loading documents…</small>:rows.length?rows.map(r=><div key={r.operationId} className="project-information-item">
+  return <div className="n5-supplier-documents">
+    {model.loading?<small className="muted" role="status">Loading documents…</small>:rows.map(r=><div key={r.operationId} className="n5-document-file">
+      <span className="n5-document-icon" aria-hidden="true">PDF</span><div className="n5-document-description">
       {r.downloadAvailable?<a href={downloadPath(setupId,r)}>{r.name}</a>:<span>{r.name}</span>}
-      <small>{r.state==='VERIFIED'?'Stored in Dropbox · legacy delivery not certified':`Review required (${r.state.toLowerCase()})`}</small>
-    </div>):<small>{model.rows?'No Dropbox originals':'Documents unavailable'}</small>}
-    {model.error&&category==='primaryConcreteFiles'&&<small role="alert">{model.error}</small>}
-    {model.attempt?.category===category&&<small role="alert">{model.attempt.name} · Operation {model.attempt.op} · Review required</small>}
-    {localError&&<small role="alert">{localError}</small>}
-    <input ref={input} aria-label={`Select ${category} PDF`} type="file" accept="application/pdf,.pdf" disabled={disabled}
-      onChange={e=>{setLocalError(null);const selected=e.target.files?.[0];try{if(selected){supplierName(selected.name);if(!selected.size||selected.size>MAX_SUPPLIER_PDF)throw Error('Choose a PDF up to 20 MiB.');}setFile(selected||null);}catch(err){e.target.value='';setFile(null);setLocalError(err.message);}}}/>
-    <div className="bid-log-edit-footer-actions">
-      <button type="button" className="secondary-button" disabled={disabled||!file} onClick={async()=>{if(await model.upload(category,file)){setFile(null);if(input.current)input.current.value='';}}}>{model.uploading?'Uploading…':'Upload PDF'}</button>
-      {category==='primaryConcreteFiles'&&<button type="button" className="secondary-button" disabled={blocked||model.uploading||model.loading} onClick={model.refresh}>Refresh documents</button>}
-    </div>
+      <small>{r.state==='VERIFIED'?`${Math.max(1,Math.round(r.size/1024))} KB · Stored`:'Review required'}</small></div>
+    </div>)}
+    {active&&<div className="n5-document-file" role="status"><span className="n5-document-spinner" aria-hidden="true"/><div className="n5-document-description"><span>{active.name}</span><small>{active.status}</small></div>
+      <button type="button" className="n5-document-cancel" aria-label="Cancel upload" title={active.tooLate?'Upload already committed to delivery':'Cancel upload before delivery'} disabled={active.cancelling||active.tooLate||active.cancelled} onClick={model.cancel}>×</button></div>}
+    {model.error&&(active||model.attempt?.category===category||category==='primaryConcreteFiles')&&<small role="alert" className="n5-document-message">{model.error}</small>}
+    {model.attempt?.category===category&&<small role="alert">{model.attempt.name} · Operation {model.attempt.op}</small>}
+    {legacy&&<details className="n5-document-legacy"><summary>Cognito attachments</summary>{legacy}</details>}
+    <input ref={input} className="n5-document-input" aria-label={`Select ${category} PDF`} type="file" accept="application/pdf,.pdf" disabled={disabled}
+      onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void model.upload(category,file);}}/>
+    {!active&&<button type="button" className="n5-document-picker" disabled={disabled} onClick={()=>input.current?.click()}><span aria-hidden="true">＋</span> Add PDF</button>}
   </div>;
 }
