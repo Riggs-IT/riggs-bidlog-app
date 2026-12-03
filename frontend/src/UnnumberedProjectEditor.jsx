@@ -217,6 +217,6 @@ export default function UnnumberedProjectEditor({setupId,user,onLeave,onSaved,on
               reloadKey={cycle} onDirtyChange={setExternalDirty} onSavingChange={setExternalSaving}/>}/>
         </ActiveProjectSection>}
         scope={renderSection(GROUPS[7])}
-        reference={<><ActiveProjectReferenceSections fields={detail.fields} renderField={(key,compact=false)=>key.endsWith('Files')&&documents.available?<SupplierDocumentCell key={key} setupId={setupId} category={key} model={documents} legacy={Array.isArray(byKey.get(key)?.value)&&byKey.get(key).value.length?renderField(byKey.get(key),compact):null} blocked={busy||uncertain||metricsState.saving||additionalSaving||externalSaving||teamSaving||dirty||metricsDirty||additionalDirty||externalDirty}/>:renderField(byKey.get(key),compact)}/>{renderSection(GROUPS[14])}</>}/></>}
+        reference={<><ActiveProjectReferenceSections fields={detail.fields} renderField={(key,compact=false)=>key.endsWith('Files')&&documents.available?<SupplierDocumentCell key={key} setupId={setupId} category={key} model={documents} legacyMetadata={byKey.get(key)?.value} holdReason={detail.holdReason} blocked={busy||uncertain||metricsState.saving||additionalSaving||externalSaving||teamSaving||dirty||metricsDirty||additionalDirty||externalDirty}/>:renderField(byKey.get(key),compact)}/>{renderSection(GROUPS[14])}</>}/></>}
   </FloatingEditorShell>;
 }

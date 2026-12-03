@@ -47,3 +47,25 @@ export function downloadPath(setupId,row){
   validateDocument(row);if(!row.downloadAvailable)throw Error('Document is not verified.');
   return `${documentPath(setupId)}/${row.operationId}/download`;
 }
+
+// Display-only reasons. Do not relax a durable receipt fence or claim sync
+// from equal names/sizes. Unrepresented legacy metadata must remain visible
+// as a warning until the operator verifies the actual compatibility receipt.
+export function supplierUploadBlock({available,canUpload,loading,active,rows,attempt}){
+  if(!available||!canUpload)return 'Project uploads are restricted.';
+  if(loading)return 'Loading documents…';
+  if(active)return 'Another PDF is uploading.';
+  if(!rows)return 'Document list unavailable.';
+  if(attempt||rows.some(r=>r.state==='REVIEW'))return 'An earlier upload requires review. No file will be resent.';
+  if(rows.some(r=>r.state!=='VERIFIED'))return 'An earlier upload is still being verified.';
+  return null;
+}
+export function hasUnlistedAttachments(legacy,rows){
+  if(!Array.isArray(legacy)||legacy.length===0)return false;
+  const available=rows.filter(r=>r.state==='VERIFIED').slice();
+  return legacy.some(a=>{
+    const index=available.findIndex(r=>r.name===a?.name&&r.size===a?.size);
+    if(index<0)return true;
+    available.splice(index,1);return false;
+  });
+}

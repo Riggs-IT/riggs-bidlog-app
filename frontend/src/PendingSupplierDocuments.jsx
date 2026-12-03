@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {SUPPLIER_CATEGORIES,MAX_SUPPLIER_PDF,listDocuments,uploadDocument,cancelDocument,downloadPath,supplierName} from './supplierDocuments.mjs';
+import {SUPPLIER_CATEGORIES,MAX_SUPPLIER_PDF,listDocuments,uploadDocument,cancelDocument,downloadPath,supplierName,supplierUploadBlock,hasUnlistedAttachments} from './supplierDocuments.mjs';
 import {createSetupOperationId} from './projectSetupAuthoring.mjs';
 import './PendingSupplierDocuments.css';
 
@@ -75,10 +75,11 @@ export function useSupplierDocuments(setupId,capability,cycle,onBusyChange){
       if(transfer.current===job){transfer.current=null;setActive(null);onBusyChange?.(false);}
     }
   }
-  return {available,rows,loading,error,active,attempt,canUpload:available&&capability.canUpload===true&&!loading&&!active&&!!rows&&!attempt&&!rows.some(r=>r.state!=='VERIFIED'),upload,cancel:()=>{const job=transfer.current;if(job&&!job.tooLate)void cancel(job);}};
+  const blockReason=supplierUploadBlock({available,canUpload:capability?.canUpload===true,loading,active,rows,attempt});
+  return {available,rows,loading,error,active,attempt,blockReason,canUpload:!blockReason,upload,cancel:()=>{const job=transfer.current;if(job&&!job.tooLate)void cancel(job);}};
 }
 
-export function SupplierDocumentCell({setupId,category,model,blocked,legacy}){
+export function SupplierDocumentCell({setupId,category,model,blocked,legacyMetadata,holdReason}){
   const input=useRef(null);
   const rows=(model.rows||[]).filter(r=>r.category===category);
   const active=model.active?.category===category?model.active:null;
@@ -94,7 +95,8 @@ export function SupplierDocumentCell({setupId,category,model,blocked,legacy}){
       <button type="button" className="n5-document-cancel" aria-label="Cancel upload" title={active.tooLate?'Upload already committed to delivery':'Cancel upload before delivery'} disabled={active.cancelling||active.tooLate||active.cancelled} onClick={model.cancel}>×</button></div>}
     {model.error&&(active||model.attempt?.category===category||category==='primaryConcreteFiles')&&<small role="alert" className="n5-document-message">{model.error}</small>}
     {model.attempt?.category===category&&<small role="alert">{model.attempt.name} · Operation {model.attempt.op}</small>}
-    {legacy&&<details className="n5-document-legacy"><summary>Cognito attachments</summary>{legacy}</details>}
+    {category==='primaryConcreteFiles'&&!active&&disabled&&<small role="status" className="n5-document-message">{holdReason?`Uploads paused: ${holdReason.replaceAll('_',' ').toLowerCase()}.`:model.blockReason||'Finish or save other project edits before uploading.'}</small>}
+    {model.rows&&hasUnlistedAttachments(legacyMetadata,rows)&&<small role="status" className="n5-document-message">An existing attachment is not represented in this list. Review required.</small>}
     <input ref={input} className="n5-document-input" aria-label={`Select ${category} PDF`} type="file" accept="application/pdf,.pdf" disabled={disabled}
       onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void model.upload(category,file);}}/>
     {!active&&<button type="button" className="n5-document-picker" disabled={disabled} onClick={()=>input.current?.click()}><span aria-hidden="true">＋</span> Add PDF</button>}

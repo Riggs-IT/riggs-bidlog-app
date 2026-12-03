@@ -9,3 +9,18 @@ test('one raw upload with exact receipt',async()=>{let calls=0;const file={name:
 test('failed upload no retry',async()=>{let calls=0;await assert.rejects(uploadDocument(sid,category,{name:'a.pdf',size:20},{op,fetcher:async()=>{calls++;return {ok:false};}}));assert.equal(calls,1);});
 test('suffix response preserves original intent',async()=>{const r=await uploadDocument(sid,category,{name:'a.pdf',size:20},{op,fetcher:async()=>({ok:true,json:async()=>({setupId:sid,document:{...row,name:'a_01.pdf'}})})});assert.equal(r.name,'a_01.pdf');await assert.rejects(uploadDocument(sid,category,{name:'a.pdf',size:20},{op,fetcher:async()=>({ok:true,json:async()=>({setupId:sid,document:{...row,name:'other.pdf'}})})}));});
 test('cancel requires exact receipt and does not imply file deletion',async()=>{const {cancelDocument}=await import('../src/supplierDocuments.mjs');let calls=0;const request=async(url,opts)=>{calls++;assert.equal(opts.method,'POST');assert.ok(url.endsWith('/'+op+'/cancel'));return {setupId:sid,operationId:op,result:'TOO_LATE'};};assert.equal(await cancelDocument(sid,op,{request}),'TOO_LATE');assert.equal(calls,1);await assert.rejects(cancelDocument(sid,op,{request:async()=>({setupId:sid,operationId:sid,result:'CANCELLED'})}));});
+
+test('upload block describes real receipt holds and releases verified lane',async()=>{
+ const {supplierUploadBlock}=await import('../src/supplierDocuments.mjs');const base={available:true,canUpload:true,rows:[row]};
+ assert.equal(supplierUploadBlock(base),null);assert.match(supplierUploadBlock({...base,canUpload:false}),/restricted/);
+ assert.match(supplierUploadBlock({...base,rows:null}),/unavailable/);assert.match(supplierUploadBlock({...base,attempt:{op}}),/review/);
+ for(const state of ['ARMED','OBSERVED','REVIEW'])assert.ok(supplierUploadBlock({...base,rows:[{...row,state}]}));
+ assert.match(supplierUploadBlock({...base,active:{op}}),/uploading/);
+});
+test('single list preserves warning for unrepresented attachments',async()=>{
+ const {hasUnlistedAttachments}=await import('../src/supplierDocuments.mjs');const meta={name:row.name,size:row.size};
+ assert.equal(hasUnlistedAttachments([meta],[row]),false);
+ assert.equal(hasUnlistedAttachments([meta,meta],[row]),true);
+ assert.equal(hasUnlistedAttachments([meta],[]),true);
+ assert.equal(hasUnlistedAttachments([meta],[{...row,state:'REVIEW'}]),true);
+});
