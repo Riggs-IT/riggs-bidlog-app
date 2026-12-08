@@ -63,10 +63,10 @@ function Timeline({snapshot,start,end,jobListId,setupId}){
   </section>;
 }
 
-function AvailabilityDialog({role,jobListId,setupId,projectName,anticipatedStart,duration,projectPlans,currentAssignments,staffing,canSave,onSnapshot,close}){
+function AvailabilityDialog({role,jobListId,setupId,projectName,anticipatedStart,duration,projectPlans,currentAssignments,staffing,canSave,onSnapshot,close,explicitDates=false}){
   const numbered=supportsNumberedStaffing(jobListId),identity=numbered?jobListId:setupId;
   const selected=initialStaffingSelection({numbered,role,plans:staffing?projectPlans:[],currentAssignments});
-  const first=selected.plan, initial=projectWindow(anticipatedStart,duration);
+  const first=selected.plan, initial=explicitDates?{start:'',end:''}:projectWindow(anticipatedStart,duration);
   // Missing legacy dates stay blank on edit; only new plans get a proposal.
   const proposedDates=p=>p?{start:p.effectiveStartDate??'',end:p.effectiveEndDate??''}:initial;
   const dialog=useRef(null),[eid,setEid]=useState(selected.employeeEid),[directory,setDirectory]=useState([]),[snapshot,setSnapshot]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(null),[retry,setRetry]=useState(0);
@@ -168,7 +168,7 @@ function AvailabilityDialog({role,jobListId,setupId,projectName,anticipatedStart
   </dialog>;
 }
 
-export default function ProjectFieldTeam({jobListId=null,setupId=null,projectName,anticipatedStart,duration,payload,loading=false,error=null,onRetry,canInspect=false,canSaveStaffing=false,blocked=false,reloadKey=0}){
+export default function ProjectFieldTeam({jobListId=null,setupId=null,projectName,anticipatedStart,duration,payload,loading=false,error=null,onRetry,canInspect=false,canSaveStaffing=false,blocked=false,reloadKey=0,explicitDates=false,onPlanState}){
   const [role,setRole]=useState(null),[staffing,setStaffing]=useState(null),[planLoading,setPlanLoading]=useState(false),[planError,setPlanError]=useState(null),[cycle,setCycle]=useState(0);
   const pendingProject=jobListId==null&&supportsSetupStaffing(setupId)&&canInspect;
   const numberedProject=setupId==null&&supportsNumberedStaffing(jobListId)&&canInspect;
@@ -184,6 +184,9 @@ export default function ProjectFieldTeam({jobListId=null,setupId=null,projectNam
       .finally(()=>{if(!controller.signal.aborted)setPlanLoading(false);});
     return()=>controller.abort();
   },[planProject,identity,cycle,reloadKey]);
+  useEffect(()=>{
+    onPlanState?.({snapshot:activeStaffing,loading:planLoading,error:planError,dialogOpen:role!==null});
+  },[onPlanState,activeStaffing,planLoading,planError,role]);
   return <div className="field-team-summary">
     {jobListId!=null&&loading&&<small role="status">Loading current field team…</small>}
     {jobListId!=null&&error&&<div role="alert" className="bid-edit-message error">Unable to load project staffing. <button type="button" className="secondary-button" onClick={onRetry}>Retry</button></div>}
@@ -193,6 +196,6 @@ export default function ProjectFieldTeam({jobListId=null,setupId=null,projectNam
       const current=assignments.filter(a=>a.resourceRole===r),plans=schedules.filter(p=>p.resourceRole===r&&p.status!=='CANCELLED');
       return <div key={r} className="field-team-summary-row"><div><small>{r==='SUPER'?'Superintendent':'Foremen'}</small><strong>{pendingProject?(planLoading?'Loading…':!activeStaffing?'Plans unavailable':plans.length?plans.map(p=>p.employeeName).join(', '):'Not assigned'):jobListId!=null&&(loading||error)?'Current assignment unavailable':current.length?current.map(a=>a.employeeName||`EID ${a.employeeEid}`).join(', '):'Not assigned'}</strong>{pendingProject&&plans.length>0&&<small>Planned · {plans.length} assignment(s)</small>}{jobListId!=null&&plans.length>0&&<small>{plans.filter(p=>p.status!=='COMPLETED').length} open Organizer plan(s){plans.some(p=>p.status!=='COMPLETED'&&!validWindow(p.effectiveStartDate,p.effectiveEndDate))?' · Needs dates':''}</small>}{!canInspect&&!loading&&!error&&plans.map(p=><div key={p.scheduleId} className="field-team-undated"><strong>{p.employeeName||`EID ${p.employeeEid}`}</strong> · {dateLabel(p.effectiveStartDate)} → {dateLabel(p.effectiveEndDate)} · {p.status}{p.notes&&<small>{p.notes}</small>}</div>)}</div>{canInspect&&<button type="button" className="secondary-button" disabled={blocked||planLoading||numberedProject&&loading||pendingProject&&!activeStaffing} onClick={()=>setRole(r)}>{r==='SUPER'?'Superintendent plans':'Foreman plans'}</button>}</div>;
     })}
-    {role&&canInspect&&<AvailabilityDialog key={role} role={role} jobListId={jobListId==null?null:Number(jobListId)} setupId={pendingProject?setupId:null} projectName={projectName} anticipatedStart={anticipatedStart} duration={duration} projectPlans={schedules.filter(p=>p.resourceRole===role&&p.status!=='CANCELLED')} currentAssignments={numberedProject&&!loading&&!error?assignments:[]} staffing={activeStaffing} canSave={planProject&&canSaveStaffing&&!blocked} onSnapshot={setStaffing} close={()=>{setRole(null);if(planProject)setCycle(x=>x+1);}}/>}
+    {role&&canInspect&&<AvailabilityDialog key={role} role={role} jobListId={jobListId==null?null:Number(jobListId)} setupId={pendingProject?setupId:null} projectName={projectName} anticipatedStart={anticipatedStart} duration={duration} projectPlans={schedules.filter(p=>p.resourceRole===role&&p.status!=='CANCELLED')} currentAssignments={numberedProject&&!loading&&!error?assignments:[]} staffing={activeStaffing} canSave={planProject&&canSaveStaffing&&!blocked} onSnapshot={setStaffing} explicitDates={explicitDates} close={()=>{setRole(null);if(planProject){setStaffing(null);setPlanLoading(true);setCycle(x=>x+1);}}}/>}
   </div>;
 }

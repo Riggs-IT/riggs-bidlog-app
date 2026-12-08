@@ -812,7 +812,8 @@
   min-width: 0;
 }
 
-.active-project-name-cell .project-status-pill {
+.active-project-name-cell .project-status-pill,
+.riggs-accounting .project-status-pill {
   display: inline-flex;
   align-items: center;
   width: fit-content;
@@ -829,7 +830,8 @@
   white-space: nowrap;
 }
 
-.active-project-name-cell .project-status-pill.completed {
+.active-project-name-cell .project-status-pill.completed,
+.riggs-accounting .project-status-pill.completed {
   border-color: color-mix(in srgb, #d7a842 62%, var(--border));
   background: color-mix(in srgb, #d7a842 16%, var(--surface-2));
   color: #e3bd66;

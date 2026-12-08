@@ -1,0 +1,41 @@
+/* Shared Active Projects layout, table, modal, buttons and notification styles.
+   Only the accounting-specific arrangement is defined here. */
+.accounting-projects{display:grid;gap:16px}
+.accounting-project-filters{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;justify-content:space-between}
+.accounting-project-search,.accounting-review-form label{display:grid;gap:5px;color:var(--muted);font-size:12px;font-weight:600}
+.accounting-project-search input,.accounting-review-form :is(input,select,textarea){background:var(--surface);color:var(--text);border:1px solid var(--border-strong);border-radius:5px;padding:8px;font:inherit;font-weight:400;min-width:0;width:100%}
+.accounting-project-search{flex:1;max-width:320px;min-width:min(260px,100%)}
+.accounting-project-table{min-width:800px}
+.accounting-project-row td:nth-child(2) strong{font-weight:600}
+.accounting-project-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.accounting-project-table td:nth-last-child(-n+2){white-space:nowrap}
+.accounting-attention-link{background:none;border:0;color:var(--text);font:inherit;text-align:left;padding:4px 0;cursor:pointer;max-width:100%;overflow-wrap:anywhere}
+.accounting-attention-link:hover{color:var(--accent);text-decoration:underline}
+.accounting-attention-link{display:grid;gap:4px;width:100%}
+.accounting-attention-link span{color:var(--muted);font-size:12px}
+.accounting-project-section{padding:16px;margin-bottom:12px;overflow-wrap:anywhere}
+.accounting-project-section h3{margin:0 0 12px;font-size:16px;font-weight:600}
+.accounting-project-details{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:0 0 12px}
+.accounting-project-details dt{font-size:12px;color:var(--muted);font-weight:500}
+.accounting-project-details dd{margin:3px 0 0;font-size:13px;white-space:pre-wrap}
+.accounting-project-section .muted,.accounting-projects .muted{color:var(--muted);font-size:12px;line-height:1.5}
+.accounting-review-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.accounting-review-notes,.accounting-review-actions,.accounting-review-form [role=alert]{grid-column:1/-1}
+.accounting-review-form textarea{resize:vertical}
+.accounting-review-actions{display:flex;justify-content:flex-end;gap:8px}
+.accounting-project-empty{padding:16px;color:var(--muted)}
+
+@media(max-width:920px){.accounting-project-table-wrap{overflow-x:auto}}
+
+/* Distinct project lifecycle colors; leave Bid Log and ticket banners unchanged. */
+.riggs-accounting .accounting-project-table {
+  --accounting-completed-color: #2d607f;
+}
+:root[data-theme="dark"] .riggs-accounting .accounting-project-table {
+  --accounting-completed-color: #85bde3;
+}
+.riggs-accounting .accounting-project-table .project-status-pill.completed {
+  border-color: color-mix(in srgb, var(--accounting-completed-color) 35%, var(--border));
+  background: color-mix(in srgb, var(--accounting-completed-color) 14%, var(--surface-2));
+  color: var(--accounting-completed-color);
+}

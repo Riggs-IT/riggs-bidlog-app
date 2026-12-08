@@ -41,7 +41,7 @@ test('Header Draft checklist replaces redundant draft details and keeps advisory
 });
 
 test('Form sections have a practical order without dropping any known editable path',()=>{
-  const sequence=['PROJECT','LOCATION','PARTIES','TEAM','SCOPE'];
+  const sequence=['PROJECT','LOCATION','PARTIES','TEAM','STAFFING','SCOPE'];
   let position=-1;
   for(const key of sequence) {
     const next=editor.indexOf(`sectionHeading('${key}'`);
@@ -52,10 +52,13 @@ test('Form sections have a practical order without dropping any known editable p
     'buildingNames','gcContactInfo.teamMembers']) {
     assert.ok(editor.includes(field),`missing project field ${field}`);
   }
-  for(const field of ['pmITUserId','peITUserId','apmITUserId','superintendentEid','foremanEids',
+  for(const field of ['pmITUserId','peITUserId','apmITUserId',
     'additionalMemberITUserIds','surveyorITUserId']) {
     assert.ok(team.includes(field),`missing Riggs project team identity ${field}`);
   }
+  assert.doesNotMatch(team,/field:'(?:superintendentEid|foremanEids)'/);
+  assert.match(editor,/<ProjectFieldTeam[^>]+explicitDates=\{true\}/s);
+  assert.match(editor,/draftFieldTeamReady/);
   assert.match(team,/dateAdded/);assert.match(team,/dateRemoved/);
   assert.match(team,/onClick=\{onEdit\}/);assert.match(team,/Confirm removal/);
   assert.match(editor,/validateEditReceipt\(response/);

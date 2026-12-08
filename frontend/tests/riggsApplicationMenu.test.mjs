@@ -8,17 +8,20 @@ const css = read('../src/styles/01-foundations.css');
 const theme = read('../src/styles/theme-tokens.css');
 
 test('only the authenticated header R becomes the launcher; existing header nav remains', () => {
-  assert.equal((app.match(/<RiggsApplicationMenu\s*\/>/g)||[]).length, 1);
-  assert.match(app, /<div className="brand">\s*<RiggsApplicationMenu \/>/);
+  assert.equal((app.match(/<RiggsApplicationMenu\b[^>]*\/>/g)||[]).length, 1);
+  assert.match(app, /<div className="brand">\s*<RiggsApplicationMenu\b[^>]*\/>/);
   assert.match(app, /<nav className="app-nav">/);
   assert.match(app, /className="auth-riggs-mark"/);
   assert.match(menu, /className="brand-mark riggs-app-launcher" type="button"/);
   assert.match(menu, /aria-haspopup="dialog" aria-expanded=\{open\}/);
 });
-test('Operations is the only destination, fixed HTTPS URL, independent tab without opener', () => {
+test('All app-menu links navigate in the current tab; Accounting/Bid links remain authorized same-origin workspaces', () => {
   assert.deepEqual([...menu.matchAll(/href: '([^']+)'/g)].map(m=>m[1]), ['https://operations.riggscompanies.com/']);
-  assert.match(menu, /target="_blank" rel="noopener noreferrer"/);
-  assert.doesNotMatch(menu, /fetch\(|localStorage|sessionStorage|location\.href|Accounting|Logistics|Mechanics|Yard/);
+  assert.match(menu, /<a key=\{app.key\} href=\{app.href\}\s+title=\{`Open \$\{app.label\}`\} onClick=\{close\}>/);
+  assert.doesNotMatch(menu, /target\s*=|window\.open|new tab|↗/);
+  assert.match(menu, /canViewAccounting && currentModule !== "accounting" && <a href="\/accounting"/);
+  assert.match(menu, /canViewBidLog && currentModule !== "bid-log" && <a href="\/"/);
+  assert.doesNotMatch(menu, /fetch\(|localStorage|sessionStorage|location\.href|Logistics|Mechanics|Yard/);
 });
 test('native modal, backdrop handling, Escape, close and focus return', () => {
   assert.match(menu, /\.showModal\(\)/);

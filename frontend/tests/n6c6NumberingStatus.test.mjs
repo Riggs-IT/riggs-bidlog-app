@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateNumberingStatus,numberingStateLabel} from '../src/accounting/projectNumberingStatus.mjs';
+const base={setupId:'cfe95e14-91aa-50f6-88fc-e11fd96650d5',state:'ABSENT',operationId:null,jobNumber:null,draftRevision:null,jobListId:null,assignmentEnabled:false};
+const op={...base,state:'ISSP_OBSERVED',operationId:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',jobNumber:'00042',draftRevision:2};
+test('absent has no identity',()=>assert.equal(validateNumberingStatus(base),base));
+test('observed and verified do not expose JobListID',()=>{for(const state of ['ISSP_OBSERVED','ISSP_VERIFIED']){assert.equal(validateNumberingStatus({...op,state}).jobListId,null);assert.throws(()=>validateNumberingStatus({...op,state,jobListId:123}));}});
+test('promoted actual identity preserves number string',()=>assert.equal(validateNumberingStatus({...op,state:'PROMOTED',jobListId:7654321}).jobNumber,'00042'));
+test('malformed protected or premature identity rejected',()=>{for(const delta of [{setupId:'other'},{state:'PROMOTED_QA'},{assignmentEnabled:true},{state:'PROMOTED',jobListId:24},{state:'PROMOTED',jobListId:2147005027},{jobNumber:42},{jobNumber:'11111'},{jobNumber:'0002147005027'},{jobNumber:' 42'},{operationId:null},{draftRevision:0},{intent:{}}])assert.throws(()=>validateNumberingStatus({...op,...delta}));});
+test('state labels distinguish SQL identity from overall completion',()=>assert.equal(numberingStateLabel('PROMOTED'),'SQL project linked'));

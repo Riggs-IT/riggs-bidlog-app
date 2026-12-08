@@ -22,6 +22,11 @@
     system-ui,
     sans-serif;
 
+  /* Shared list typography (light/dark and Accounting). */
+  --riggs-list-text-size: 12px;
+  --riggs-list-heading-size: 11px;
+  --riggs-list-heading-weight: 600;
+
   /* Surface stack */
   --bg: #f2f3f5;
   --surface: #ffffff;

@@ -443,6 +443,9 @@ def get_current_user(
     snapshot = deepcopy(request.session) if passive else None
     _enforce_idle_timeout(request, touch_activity=not passive)
     user = resolve_entra_user(identity)
+    pin = request.session.get("portal_principal")
+    if pin is not None and pin != [user.eid, user.it_user_id, user.entra_object_id]:
+        raise HTTPException(403, "portal_identity_conflict")
     if passive and request.session == snapshot:
         request.state.passive_read_session_snapshot = snapshot
     return user

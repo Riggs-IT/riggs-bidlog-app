@@ -1,0 +1,10 @@
+.contracts-base{padding:1rem;display:grid;gap:1rem;min-width:0}
+.contracts-controls{display:flex;flex-wrap:wrap;gap:1rem;align-items:end}
+.contracts-controls label{display:grid;gap:.35rem;min-width:10rem}
+.contracts-controls .contracts-check{display:flex;align-items:center;min-width:0;padding:.4rem}
+.contracts-group{border:1px solid var(--border-color, #64748b66);border-radius:.5rem;padding:.75rem}
+.contracts-group summary{cursor:pointer;font-weight:600}
+.contracts-overflow{overflow:auto;margin-top:.75rem}
+.contracts-group table{border-collapse:collapse;width:100%;text-align:left}
+.contracts-group td,.contracts-group th{padding:.5rem;white-space:nowrap;border-bottom:1px solid var(--border-color,#64748b44)}
+.contracts-detail{padding:1rem}

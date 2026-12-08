@@ -5,7 +5,6 @@ const FIELDS = [
   ['postalCode','ZIP / postal code','setup-section-location'],['estimatedDurationMonths','Duration (months)','setup-section-location'],
   ['contractAmount','Starting contract amount','setup-section-contract'],['anticipatedStartDate','Anticipated start','setup-section-location'],
   ['gcLookupId','Selected GC','setup-section-parties'],['pmITUserId','Riggs PM','setup-section-riggs'],
-  ['superintendentEid','Superintendent','setup-section-riggs'],
 ];
 const populated=value=>value!==null && value!==undefined &&
   (typeof value!=='string' || value.trim()!=='') &&
@@ -24,8 +23,7 @@ export function setupReadiness(values={}, directory=null) {
   if (directory) {
     for(const [field,group,label] of [
       ['gcLookupId','gcs','General contractor'],
-      ['pmITUserId','itUsers','Riggs PM'],
-      ['superintendentEid','employees','Superintendent']
+      ['pmITUserId','itUsers','Riggs PM']
     ]) {
       const id=values[field];
       if (populated(id) && !directory[group].some(item=>String(item.id)===String(id)))

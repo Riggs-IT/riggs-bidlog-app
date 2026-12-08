@@ -9,8 +9,6 @@ const RIGGS_ROLES=[
   {field:'pmITUserId',label:'Project Manager',directory:'itUsers',multiple:false},
   {field:'apmITUserId',label:'Assistant PM',directory:'itUsers',multiple:false},
   {field:'peITUserId',label:'Project Engineer',directory:'itUsers',multiple:false},
-  {field:'superintendentEid',label:'Superintendent',directory:'employees',multiple:false},
-  {field:'foremanEids',label:'Foreman',directory:'employees',multiple:true},
   {field:'additionalMemberITUserIds',label:'Additional Member',directory:'itUsers',multiple:true},
   {field:'surveyorITUserId',label:'Surveyor',directory:'itUsers',multiple:false},
 ];

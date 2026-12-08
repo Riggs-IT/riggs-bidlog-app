@@ -36,10 +36,12 @@ test('person cards offer single-click edit, keyboard access and x-confirm',()=>{
   assert.match(team,/onKeyDownCapture/);
   assert.match(team,/aria-modal="true"/);
 });
-test('Riggs team maintains verified namespaces and plural roles',()=>{
-  for(const k of ['pmITUserId','apmITUserId','peITUserId','superintendentEid','surveyorITUserId',
-    'foremanEids','additionalMemberITUserIds']) assert.match(team,new RegExp(k));
-  assert.match(team,/directory:\'employees\'/);
+test('Riggs office team retains verified IT-user namespace and separate field team',()=>{
+  for(const k of ['pmITUserId','apmITUserId','peITUserId','surveyorITUserId',
+    'additionalMemberITUserIds']) assert.match(team,new RegExp(k));
+  assert.doesNotMatch(team,/directory:\'employees\'/);
+  assert.match(editor,/<ProjectFieldTeam/);
+  assert.match(editor,/explicitDates=\{true\}/);
   assert.match(team,/directory:\'itUsers\'/);
   assert.match(team,/ProjectSetupIdentityPicker/);
   assert.match(team,/Replace Riggs team assignment\?/);

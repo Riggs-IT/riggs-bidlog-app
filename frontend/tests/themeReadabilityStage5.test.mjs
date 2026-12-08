@@ -14,9 +14,18 @@ const rule = selector => {
   return styles.slice(openingBrace + 1, closingBrace);
 };
 
-for (const [selector, size] of [
-  ['.bid-log-table thead th {', 11],
-  ['.bid-log-table td {', 12],
+// The shared theme now supplies these two sizes to both Bid Log and Accounting.
+// Assert the real resolved values, not an old hard-coded spelling. Require a
+// single definition so a dark-theme override cannot silently shrink the text.
+const accounting = readSource(new URL('../src/accounting/AccountingWorkspace.css', import.meta.url), 'utf8');
+const sharedToken = (name, value) => {
+  const definitions = [...(styles + '\n' + theme + '\n' + accounting).matchAll(new RegExp(`(?:^|[;{\\s])${name}\\s*:\\s*([^;{}]+);`, 'gm'))];
+  assert.deepEqual(definitions.map(match => match[1].trim()), [value], `${name} must have one shared definition`);
+};
+
+for (const [selector, size, token] of [
+  ['.bid-log-table thead th {', 11, '--riggs-list-heading-size'],
+  ['.bid-log-table td {', 12, '--riggs-list-text-size'],
   ['.bid-log-due-state {', 11],
   ['.bid-log-name-cell span,\n.bid-log-type-stack span {', 11],
   ['.pivot-project-meta {', 12],
@@ -24,7 +33,19 @@ for (const [selector, size] of [
   ['.pivot-project-context-line {', 12],
 ]) {
   test(`${selector.split(/\s*[,{]/)[0]} remains readable in both themes`, () => {
-    assert.match(rule(selector), new RegExp(`font-size:\\s*${size}px;`));
+    if (token) {
+      assert.match(rule(selector), new RegExp(`font-size:\\s*var\\(${token}\\);`));
+      sharedToken(token, `${size}px`);
+      const ticketSelector = selector.includes('thead') ? 'thead th' : 'td';
+      assert.match(accounting, new RegExp(`\\.riggs-accounting \\.ticket-table ${ticketSelector}\\s*\\{[^}]*font-size:\\s*var\\(${token}\\)`));
+      if (ticketSelector === 'thead th') {
+        sharedToken('--riggs-list-heading-weight', '600');
+        assert.match(rule(selector), /font-weight:\s*var\(--riggs-list-heading-weight\);/);
+        assert.match(accounting, /\.riggs-accounting \.ticket-table thead th\s*\{[^}]*font-weight:\s*var\(--riggs-list-heading-weight\)/);
+      }
+    } else {
+      assert.match(rule(selector), new RegExp(`font-size:\\s*${size}px;`));
+    }
   });
 }
 

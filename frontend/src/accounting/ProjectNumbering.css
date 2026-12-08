@@ -1,0 +1,19 @@
+.riggs-accounting .numbering-workspace {display:grid;gap:1rem}
+.riggs-accounting .numbering-card {padding:1.25rem}
+.riggs-accounting .numbering-metrics,
+.riggs-accounting .numbering-checks {display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:.75rem;margin:1rem 0}
+.riggs-accounting .numbering-metrics div,
+.riggs-accounting .numbering-checks div {background:var(--surface-2);border:1px solid var(--border);padding:.75rem;border-radius:6px}
+.riggs-accounting .numbering-metrics dt,
+.riggs-accounting .numbering-checks dt {font-size:.85rem;color:var(--text-muted)}
+.riggs-accounting .numbering-metrics dd,
+.riggs-accounting .numbering-checks dd {margin:.4rem 0 0;font-weight:600;overflow-wrap:anywhere}
+.riggs-accounting .numbering-pass {color:var(--success)}
+.riggs-accounting .numbering-hold {color:var(--warning)}
+.riggs-accounting .numbering-number {display:flex;flex-wrap:wrap;gap:.75rem;align-items:end;margin-top:1rem}
+.riggs-accounting .numbering-number label {display:grid;gap:.35rem;color:var(--text-muted)}
+.riggs-accounting .numbering-number input {padding:.55rem;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);max-width:100%}
+.riggs-accounting .numbering-note {color:var(--text-muted);font-size:.9rem}
+
+.riggs-accounting .numbering-project-select {display:grid;gap:.35rem;margin-bottom:1rem;color:var(--muted);max-width:100%;}
+.riggs-accounting .numbering-project-select select {padding:.5rem;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;opacity:1;}

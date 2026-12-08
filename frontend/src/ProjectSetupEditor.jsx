@@ -5,6 +5,8 @@ import BidLogConfirmDialog from './BidLogConfirmDialog.jsx';
 import ProjectBuildingRows from './ProjectBuildingRows.jsx';
 import {draftBuildingRows,draftBuildingValues,buildingCountNeedsReview,buildingsReadyForCreate,setupCreateVisible,setupCreateEnabled} from './projectSetupActions.mjs';
 import ProjectSetupIdentityPicker from './ProjectSetupIdentityPicker.jsx';
+import ProjectFieldTeam from './ProjectFieldTeam.jsx';
+import {legacyDraftFieldTeam,draftFieldTeamReady} from './draftFieldTeam.mjs';
 import DesignTeamContactDetails from './DesignTeamContactDetails.jsx';
 import {GcProjectTeam,RiggsProjectTeam} from './ProjectSetupTeamSections.jsx';
 import {setupReadiness} from './projectSetupReadiness.mjs';
@@ -45,6 +47,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,onCreate
   const [initialization,setInitialization]=useState(null);
   const [creationHold,setCreationHold]=useState(false);
   const [createConfirm,setCreateConfirm]=useState(false);
+  const [fieldTeamState,setFieldTeamState]=useState(null);
   const initializationLocked=creationHold || Boolean(initialization?.enabled && initialization.lanes?.FORM19!=='ABSENT');
   const controller = useRef(null);
   const sequence = useRef(0);
@@ -59,7 +62,9 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,onCreate
   const readiness=setupReadiness(form||{},directory);
   const buildingRows=draftBuildingRows(form);
   const buildingReview=buildingCountNeedsReview(form);
-  const showCreate=setupCreateVisible({record,form,author,directory,readiness,initialization,locked:initializationLocked});
+  const legacyFieldTeam=legacyDraftFieldTeam(form||{});
+  const staffingReady=draftFieldTeamReady({setupId:record?.setupId,values:form,state:fieldTeamState});
+  const showCreate=setupCreateVisible({record,form,author,directory,readiness,initialization,locked:initializationLocked}) && staffingReady;
   const createEnabled=setupCreateEnabled({visible:showCreate,busy,dirty,uncertain,conflict,confirming:createConfirm});
   const {items:form140Options,error:form140Error}=useGcReference(inspector);
   const selectedForm140=useMemo(()=>{
@@ -98,7 +103,7 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,onCreate
     controller.current?.abort();
     const abort = new AbortController();controller.current=abort;
     const seq = ++sequence.current;
-    setBusy(true);setError(null);setChoices(null);setReference(null);setReferenceError(null);
+    setBusy(true);setError(null);setChoices(null);setReference(null);setReferenceError(null);setFieldTeamState(null);
     try {
       if (author) openOperation.current ||= createSetupOperationId();
       const result = await openSetup(selection,{operationId:author ? openOperation.current : undefined,signal:abort.signal});
@@ -529,6 +534,25 @@ export default function ProjectSetupEditor({intent,user,onLeave,onSaved,onCreate
               disabled={busy||uncertain||conflict||initializationLocked||!inspector}/>
           </section>
         </div>
+
+        <section className="bid-edit-section project-setup-section" id="setup-section-field-team">
+          {sectionHeading('STAFFING','Field Team','Select employees and save explicit start and end dates. Plans are not current assignments.')}
+          <ProjectFieldTeam key={record.setupId} setupId={record.setupId} projectName={form.jobName||'Project setup draft'}
+            anticipatedStart={form.anticipatedStartDate} duration={form.estimatedDurationMonths}
+            canInspect={inspector} canSaveStaffing={author} explicitDates={true} onPlanState={setFieldTeamState}
+            blocked={busy||uncertain||conflict||initializationLocked||createConfirm} reloadKey={record.revision}/>
+          {legacyFieldTeam.length>0 && <div className="bid-edit-message" role="status">
+            <strong>Review previous undated field team selections</strong>
+            {legacyFieldTeam.map(p=><div key={`${p.role}:${p.eid}`}>{p.role}: {directory?.employees?.find(e=>e.id===p.eid)?.label||`EID ${p.eid}`}</div>)}
+            <p>Save dated plans above for anyone you want to keep. Then explicitly remove these old selections. Saved plans are not removed.</p>
+            <button type="button" className="secondary-button" disabled={!author||busy||uncertain||conflict||initializationLocked}
+              onClick={()=>{if(window.confirm('Clear the old undated selections? Only the saved Field Team plans will be used.')){
+                setForm(current=>({...current,superintendentEid:null,foremanEids:[]}));
+                setTouched(previous=>new Set([...previous,'superintendentEid','foremanEids']));
+              }}}>Clear old selections</button>
+          </div>}
+          {author&&!staffingReady&&!legacyFieldTeam.length&&<small role="status">Field Team readiness must be confirmed before Create Project. No plan is required if no field personnel are selected.</small>}
+        </section>
 
         <section className="bid-edit-section project-setup-section project-setup-scope-section" id="setup-section-scope">
           {sectionHeading('SCOPE','Scope & Notes')}

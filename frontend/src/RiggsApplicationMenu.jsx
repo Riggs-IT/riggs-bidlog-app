@@ -1,13 +1,12 @@
 import {useId, useRef, useState} from 'react';
 import {modalBackdropProps} from './modalBackdrop.mjs';
 
-// A launcher, not a cross-application authorization mechanism. Keep existing
-// apps independently authenticated until their eventual Portal integration.
+// Navigation is not authorization. Integrated workspaces are same-origin; Operations remains external.
 const APPLICATIONS = Object.freeze([
   Object.freeze({key: 'operations', label: 'Operations', href: 'https://operations.riggscompanies.com/'}),
 ]);
 
-export default function RiggsApplicationMenu() {
+export default function RiggsApplicationMenu({currentModule = "bid-log", canViewBidLog = true, canViewAccounting = false}) {
   const dialog = useRef(null);
   const opener = useRef(null);
   const id = useId();
@@ -34,14 +33,16 @@ export default function RiggsApplicationMenu() {
       <header className="riggs-app-menu-header">
         <div>
           <h2 id={`${id}-title`}>Riggs Applications</h2>
-          <span>Currently in Bid Log</span>
+          <span>Currently in {currentModule === "accounting" ? "Accounting" : "Bid Log"}</span>
         </div>
         <button className="riggs-app-menu-close" type="button" aria-label="Close applications" title="Close applications" onClick={close}>×</button>
       </header>
       <nav className="riggs-app-menu-links" aria-label="Riggs applications">
-        {APPLICATIONS.map(app => <a key={app.key} href={app.href} target="_blank" rel="noopener noreferrer"
-          title={`Open ${app.label} in a new tab`} onClick={close}>
-          <span>{app.label}</span><span aria-hidden="true">↗</span>
+        {canViewBidLog && currentModule !== "bid-log" && <a href="/" onClick={close}><span>Bid Log</span><span aria-hidden="true">›</span></a>}
+        {canViewAccounting && currentModule !== "accounting" && <a href="/accounting" onClick={close}><span>Accounting</span><span aria-hidden="true">›</span></a>}
+        {APPLICATIONS.map(app => <a key={app.key} href={app.href}
+          title={`Open ${app.label}`} onClick={close}>
+          <span>{app.label}</span><span aria-hidden="true">›</span>
         </a>)}
       </nav>
     </dialog>

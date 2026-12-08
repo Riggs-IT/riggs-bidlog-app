@@ -2119,6 +2119,18 @@ export default function App() {
           return;
         }
 
+        if ((response.status === 403 || response.status === 503) && !cancelled) {
+          // The shared session may have Accounting access without BID_LOG.
+          // Never substitute Accounting roles into the existing Bid Log app.
+          try {
+            const accounting = await window.fetch('/api/accounting/me', {credentials: 'same-origin', cache: 'no-store'});
+            if (accounting.ok && !cancelled) {
+              window.location.replace('/accounting');
+              return;
+            }
+          } catch { /* preserve the original Bid Log error */ }
+        }
+
         if (
           response.status === 401
         ) {
@@ -3138,6 +3150,7 @@ export default function App() {
 
 
   async function signOut() {
+    try { window.sessionStorage.removeItem("riggs-accounting-usage-session-id"); } catch {}
     if (
       logoutInProgressRef.current
     ) {
@@ -5556,7 +5569,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand-area">
           <div className="brand">
-            <RiggsApplicationMenu />
+            <RiggsApplicationMenu currentModule="bid-log" canViewBidLog={true} canViewAccounting={user.canViewAccounting === true} />
 
             <div className="brand-copy">
               <strong>Bid Log</strong>

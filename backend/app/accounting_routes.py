@@ -1,0 +1,906 @@
+from __future__ import annotations
+from datetime import date
+from typing import Annotated
+from uuid import UUID
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from urllib.parse import urlsplit
+from .config import get_settings
+from .accounting_auth import CurrentUser, get_current_user, get_current_user_for_usage, optional_bid_user
+from .accounting_api import (
+
+    DataAPIActorNotAuthorized,
+    DataAPIConfigurationError,
+    DataAPIEdgeRejected,
+    DataAPIInvalidResponse,
+    DataAPIInvalidManualTicket,
+    DataAPIInvalidTicketStatus,
+    DataAPIManualJobNotFound,
+    DataAPIRequestRejected,
+    DataAPIServiceAuthRejected,
+    DataAPISQLCapacityUnavailable,
+    DataAPISQLUnavailable,
+    DataAPITicketConcurrencyConflict,
+    DataAPITicketNotFound,
+    DataAPITicketVoided,
+    DataAPIUnavailable,
+    check_data_api_ready,
+    create_accounting_manual_ticket,
+    end_accounting_usage_session,
+    get_accounting_contracts,
+    get_accounting_manual_ticket_job_context,
+    get_accounting_ticket_detail,
+    get_accounting_ticket_history,
+    get_accounting_tickets,
+    get_numbering_review,
+    get_numbering_status,
+    record_accounting_usage_heartbeat,
+    sync_accounting_tickets,
+    update_accounting_ticket,
+)
+from .project_numbering_contract import review_allowed
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from . import auth as bid_auth
+
+settings = get_settings()
+class AccountingValidationRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        async def safe(request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                return JSONResponse({"detail": "accounting_invalid_request"}, status_code=422,
+                                    headers={"Cache-Control": "private, no-store"})
+        return safe
+
+router = APIRouter(prefix="/api/accounting", route_class=AccountingValidationRoute)
+
+
+def require_origin(request: Request):
+    # Custom header prevents cross-origin form POSTs; configured public origin,
+    # not forwarded Host, controls production same-origin check.
+    if (request.headers.get("X-Riggs-Accounting-Write") != "1" or
+            request.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json" or
+            request.headers.get("Sec-Fetch-Site", "").lower() == "cross-site"):
+        raise HTTPException(403, "accounting_write_origin_required")
+    origin = request.headers.get("Origin")
+    if origin:
+        expected = urlsplit(str(request.base_url) if settings.auth_mode == "dev" else settings.entra_redirect_uri)
+        actual = urlsplit(origin)
+        if not expected.netloc or (actual.scheme, actual.netloc) != (expected.scheme, expected.netloc):
+            raise HTTPException(403, "accounting_write_origin_required")
+
+
+def _bridge_unavailable(request: Request, *, detail: str, exc: Exception):
+    # One domain outage is not a reason to clear the other module's login.
+    raise HTTPException(503, detail) from exc
+
+
+def _accounting_delegated_session_for_write(request: Request, current_user: CurrentUser):
+    # The Bridge's Accounting lane accepts best-effort attribution and durable
+    # fallback. Never reuse the Bid Log handle, never send a mismatched actor.
+    if settings.auth_mode == "dev":
+        return None
+    session_id = request.session.get("accounting_delegated_session_id")
+    if request.session.get("accounting_delegated_actor_eid") != current_user.eid:
+        return None
+    return session_id if isinstance(session_id, str) and session_id.strip() else None
+
+
+@router.get("/me")
+def accounting_me(request: Request, current_user: CurrentUser = Depends(get_current_user)):
+    result = current_user.to_public_dict()
+    result["canViewBidLog"] = optional_bid_user(request, current_user) is not None
+    result["ticketWritesEnabled"] = bool(settings.accounting_ticket_writes_enabled and current_user.app_role in {"ADMIN", "ACCOUNTING"})
+    result["numberingReviewEnabled"] = review_allowed(settings, current_user)
+    result["projectsEnabled"] = projects_allowed(current_user)
+    result["contractsEnabled"] = contracts_allowed(current_user)
+    result["projectFollowupWritesEnabled"] = project_writes_allowed(current_user)
+    result["sessionIdleTimeoutSeconds"] = settings.session_idle_timeout_seconds
+    return result
+
+
+class UsageHeartbeat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    usageSessionId: UUID
+    currentPage: str | None = Field(default=None, max_length=100)
+    clientActive: bool = Field(strict=True)
+
+
+class UsageEnd(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    usageSessionId: UUID
+    endReason: Annotated[str, Field(pattern=r"^(manual_logout|inactivity_timeout)$")]
+
+
+def _usage_result(call):
+    try:
+        return call()
+    except (DataAPIConfigurationError, DataAPIEdgeRejected, DataAPIServiceAuthRejected,
+            DataAPIInvalidResponse, DataAPISQLCapacityUnavailable, DataAPISQLUnavailable, DataAPIUnavailable):
+        raise HTTPException(503, "accounting_usage_unavailable") from None
+
+
+@router.post("/usage/heartbeat", dependencies=[Depends(require_origin)])
+def heartbeat(body: UsageHeartbeat, request: Request, user: CurrentUser = Depends(get_current_user_for_usage)):
+    if body.clientActive and settings.auth_mode != "dev":
+        bid_auth._enforce_idle_timeout(request, touch_activity=True)
+    return _usage_result(lambda: record_accounting_usage_heartbeat(
+        usage_session_id=str(body.usageSessionId), actor_eid=user.eid,
+        it_user_id=user.it_user_id, display_name=user.display_name,
+        microsoft_username=user.microsoft_username, app_role=user.app_role,
+        current_page=body.currentPage, client_active=body.clientActive))
+
+
+@router.post("/usage/end", dependencies=[Depends(require_origin)])
+def end_usage(body: UsageEnd, user: CurrentUser = Depends(get_current_user_for_usage)):
+    return _usage_result(lambda: end_accounting_usage_session(
+        usage_session_id=str(body.usageSessionId), actor_eid=user.eid, end_reason=body.endReason))
+
+def _require_admin(current_user: CurrentUser) -> CurrentUser:
+    if current_user.app_role.strip().upper() != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="accounting_admin_required",
+        )
+
+    return current_user
+
+
+def _require_accounting_write_access(
+    current_user: CurrentUser,
+) -> CurrentUser:
+    if not settings.accounting_ticket_writes_enabled:
+        raise HTTPException(403, "accounting_ticket_writes_disabled")
+    role = current_user.app_role.strip().upper()
+
+    if role not in {"ADMIN", "ACCOUNTING"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="accounting_write_access_required",
+        )
+
+    return current_user
+
+
+def _numbering_review_allowed(user: CurrentUser) -> bool:
+    return review_allowed(settings,user)
+
+@router.get('/project-numbering/review')
+def accounting_numbering_review(current_user: CurrentUser = Depends(get_current_user),
+        proposed_number: str | None = Query(None, alias='proposedJobNumber', min_length=1, max_length=50)):
+    if not _numbering_review_allowed(current_user):
+        raise HTTPException(403, 'numbering_review_forbidden')
+    try:
+        data=get_numbering_review(actor_eid=current_user.eid,proposed_number=proposed_number)
+        return JSONResponse(data,headers={'Cache-Control':'private, no-store'})
+    except DataAPIActorNotAuthorized:
+        raise HTTPException(403,'numbering_review_forbidden') from None
+    except DataAPIRequestRejected as exc:
+        if exc.status_code==422: raise HTTPException(422,'invalid_job_number') from None
+        raise HTTPException(503,'numbering_review_unavailable') from None
+    except (DataAPIConfigurationError, DataAPIEdgeRejected, DataAPIServiceAuthRejected,
+            DataAPIInvalidResponse, DataAPISQLCapacityUnavailable, DataAPISQLUnavailable, DataAPIUnavailable):
+        raise HTTPException(503,'numbering_review_unavailable') from None
+
+
+@router.get('/project-numbering/status')
+def accounting_numbering_status(current_user: CurrentUser = Depends(get_current_user)):
+    if not _numbering_review_allowed(current_user):
+        raise HTTPException(403,'numbering_review_forbidden')
+    try:
+        return JSONResponse(get_numbering_status(actor_eid=current_user.eid),headers={'Cache-Control':'private, no-store'})
+    except DataAPIActorNotAuthorized:
+        raise HTTPException(403,'numbering_review_forbidden') from None
+    except (DataAPIConfigurationError,DataAPIEdgeRejected,DataAPIServiceAuthRejected,DataAPIInvalidResponse,
+            DataAPISQLCapacityUnavailable,DataAPISQLUnavailable,DataAPIUnavailable,DataAPIRequestRejected):
+        raise HTTPException(503,'numbering_status_unavailable') from None
+
+
+class AccountingManualTicketCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ticketDate: date
+    jobNumber: str = Field(min_length=1, max_length=50)
+    jobName: str = Field(min_length=1, max_length=250)
+    supplier: str | None = Field(default=None, max_length=200)
+    orderCategory: str | None = Field(default=None, max_length=50)
+    orderType2: str | None = Field(default=None, max_length=250)
+    poNumber: str | None = Field(default=None, max_length=50)
+    costCode: str | None = Field(default=None, max_length=50)
+    totalCost: float | None = Field(default=None, ge=0)
+    onSiteContact: str | None = Field(default=None, max_length=300)
+    additionalInformation: str | None = Field(default=None, max_length=4000)
+    ticketStatus: str = Field(
+        default="CONFIRMED_WITH_TICKET",
+        pattern=(
+            r"^(PENDING|CONFIRMED_WITH_TICKET|CONFIRMED_WITHOUT_TICKET|"
+            r"WORK_NOT_DONE|REQUESTED_FROM_FIELD)$"
+        ),
+    )
+    notes: str | None = Field(default=None, max_length=4000)
+
+
+class AccountingTicketUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ticketStatus: str = Field(
+        pattern=(
+            r"^(PENDING|CONFIRMED_WITH_TICKET|CONFIRMED_WITHOUT_TICKET|"
+            r"WORK_NOT_DONE|REQUESTED_FROM_FIELD)$"
+        )
+    )
+    notes: str | None = Field(default=None, max_length=4000)
+    expectedRowVersion: str = Field(
+        pattern=r"^[0-9A-Fa-f]{16}$",
+    )
+
+
+# -----------------------------------------------------------------------------
+# Foundation verification
+# -----------------------------------------------------------------------------
+
+@router.get("/foundation/status")
+def foundation_status(
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    _require_admin(current_user)
+
+    try:
+        ready = check_data_api_ready()
+    except DataAPIEdgeRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_cloudflare_access_rejected",
+            exc=exc,
+        )
+    except DataAPISQLCapacityUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_capacity_unavailable",
+        ) from exc
+    except DataAPISQLUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_unavailable",
+        ) from exc
+    except DataAPIConfigurationError as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_not_configured",
+            exc=exc,
+        )
+    except DataAPIInvalidResponse as exc:
+        _bridge_unavailable(
+            request,
+            detail="invalid_data_api_response",
+            exc=exc,
+        )
+    except DataAPIUnavailable as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_unavailable",
+            exc=exc,
+        )
+
+    return {
+        "status": "ok",
+        "user": current_user.to_public_dict(),
+        "dataApi": {
+            "status": ready.get("status"),
+            "sql": ready.get("sql"),
+            "database": ready.get("database"),
+        },
+    }
+
+
+# -----------------------------------------------------------------------------
+# Accounting tickets
+# -----------------------------------------------------------------------------
+
+@router.post("/tickets/sync", dependencies=[Depends(require_origin)])
+def accounting_ticket_sync(
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    # Explicit sync in the integrated module is gated; no sync at mount.
+    _require_accounting_write_access(current_user)
+
+    try:
+        # Keep the SQL procedure's existing business default: sync the recent
+        # source window through yesterday. The procedure is idempotent and
+        # refreshes source context only for unresolved work.
+        return sync_accounting_tickets()
+    except DataAPIEdgeRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_cloudflare_access_rejected",
+            exc=exc,
+        )
+    except DataAPIServiceAuthRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_accounting_service_auth_rejected",
+            exc=exc,
+        )
+    except DataAPISQLCapacityUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_capacity_unavailable",
+        ) from exc
+    except DataAPISQLUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_unavailable",
+        ) from exc
+    except DataAPIConfigurationError as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_not_configured",
+            exc=exc,
+        )
+    except DataAPIInvalidResponse as exc:
+        _bridge_unavailable(
+            request,
+            detail="invalid_data_api_response",
+            exc=exc,
+        )
+    except DataAPIUnavailable as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_unavailable",
+            exc=exc,
+        )
+
+
+@router.get("/tickets")
+def accounting_tickets(
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+    from_date: Annotated[
+        date | None,
+        Query(alias="fromDate"),
+    ] = None,
+    through_date: Annotated[
+        date | None,
+        Query(alias="throughDate"),
+    ] = None,
+    ticket_status: Annotated[
+        str | None,
+        Query(alias="status", max_length=64),
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(max_length=200),
+    ] = None,
+    include_voided: Annotated[
+        bool,
+        Query(alias="includeVoided"),
+    ] = False,
+):
+    # Authentication is enforced at the Accounting application boundary.
+    # This first read-only endpoint does not need to forward the actor EID.
+    _ = current_user
+
+    if from_date and through_date and from_date > through_date:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="invalid_ticket_date_range",
+        )
+
+    normalized_status = (ticket_status or "").strip().upper() or None
+    normalized_search = (search or "").strip() or None
+
+    try:
+        return get_accounting_tickets(
+            from_date=from_date.isoformat() if from_date else None,
+            through_date=through_date.isoformat() if through_date else None,
+            ticket_status=normalized_status,
+            search=normalized_search,
+            include_voided=include_voided,
+        )
+    except DataAPIEdgeRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_cloudflare_access_rejected",
+            exc=exc,
+        )
+    except DataAPIServiceAuthRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_accounting_service_auth_rejected",
+            exc=exc,
+        )
+    except DataAPISQLCapacityUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_capacity_unavailable",
+        ) from exc
+    except DataAPISQLUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_unavailable",
+        ) from exc
+    except DataAPIConfigurationError as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_not_configured",
+            exc=exc,
+        )
+    except DataAPIInvalidResponse as exc:
+        _bridge_unavailable(
+            request,
+            detail="invalid_data_api_response",
+            exc=exc,
+        )
+    except DataAPIUnavailable as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_unavailable",
+            exc=exc,
+        )
+
+
+@router.get("/tickets/manual/job-context")
+def accounting_manual_ticket_job_context(
+    job_number: Annotated[
+        str,
+        Query(alias="jobNumber", min_length=1, max_length=50),
+    ],
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    _require_accounting_write_access(current_user)
+
+    try:
+        return get_accounting_manual_ticket_job_context(
+            job_number=job_number,
+        )
+    except DataAPIManualJobNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="accounting_job_not_found",
+        ) from exc
+    except DataAPIEdgeRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_cloudflare_access_rejected",
+            exc=exc,
+        )
+    except DataAPIServiceAuthRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_accounting_service_auth_rejected",
+            exc=exc,
+        )
+    except DataAPISQLCapacityUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_capacity_unavailable",
+        ) from exc
+    except DataAPISQLUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_unavailable",
+        ) from exc
+    except DataAPIConfigurationError as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_not_configured",
+            exc=exc,
+        )
+    except DataAPIInvalidResponse as exc:
+        _bridge_unavailable(
+            request,
+            detail="invalid_data_api_response",
+            exc=exc,
+        )
+    except DataAPIUnavailable as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_unavailable",
+            exc=exc,
+        )
+
+
+@router.post("/tickets/manual", status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_origin)])
+def accounting_manual_ticket_create(
+    create_request: AccountingManualTicketCreateRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    _require_accounting_write_access(current_user)
+
+    delegated_session_id = _accounting_delegated_session_for_write(
+        request,
+        current_user,
+    )
+
+    def clean(value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        return normalized or None
+
+    try:
+        return create_accounting_manual_ticket(
+            ticket_date=create_request.ticketDate.isoformat(),
+            job_number=create_request.jobNumber.strip(),
+            job_name=create_request.jobName.strip(),
+            supplier=clean(create_request.supplier),
+            order_category=clean(create_request.orderCategory),
+            order_type2=clean(create_request.orderType2),
+            po_number=clean(create_request.poNumber),
+            cost_code=clean(create_request.costCode),
+            total_cost=create_request.totalCost,
+            on_site_contact=clean(create_request.onSiteContact),
+            additional_information=clean(create_request.additionalInformation),
+            ticket_status=create_request.ticketStatus,
+            notes=clean(create_request.notes),
+            actor_eid=current_user.eid,
+            delegated_session_id=delegated_session_id,
+        )
+    except DataAPIActorNotAuthorized as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="accounting_user_not_authorized",
+        ) from exc
+    except DataAPIInvalidManualTicket as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="invalid_manual_accounting_ticket",
+        ) from exc
+    except DataAPIManualJobNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="accounting_job_not_found",
+        ) from exc
+    except DataAPIRequestRejected as exc:
+        if exc.detail in {
+            "missing_delegated_session",
+            "delegated_session_expired",
+            "delegated_session_actor_mismatch",
+        }:
+            _bridge_unavailable(
+                request,
+                detail=exc.detail,
+                exc=exc,
+            )
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.detail,
+        ) from exc
+    except DataAPIEdgeRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_cloudflare_access_rejected",
+            exc=exc,
+        )
+    except DataAPIServiceAuthRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_accounting_service_auth_rejected",
+            exc=exc,
+        )
+    except DataAPISQLCapacityUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_capacity_unavailable",
+        ) from exc
+    except DataAPISQLUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_unavailable",
+        ) from exc
+    except DataAPIConfigurationError as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_not_configured",
+            exc=exc,
+        )
+    except DataAPIInvalidResponse as exc:
+        _bridge_unavailable(
+            request,
+            detail="invalid_data_api_response",
+            exc=exc,
+        )
+    except DataAPIUnavailable as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_unavailable",
+            exc=exc,
+        )
+
+
+@router.get("/tickets/{ticket_tracking_id}")
+def accounting_ticket_detail(
+    ticket_tracking_id: int,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    _ = current_user
+
+    try:
+        return get_accounting_ticket_detail(
+            ticket_tracking_id=ticket_tracking_id,
+        )
+    except DataAPITicketNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="accounting_ticket_not_found",
+        ) from exc
+    except DataAPIEdgeRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_cloudflare_access_rejected",
+            exc=exc,
+        )
+    except DataAPIServiceAuthRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_accounting_service_auth_rejected",
+            exc=exc,
+        )
+    except DataAPISQLCapacityUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_capacity_unavailable",
+        ) from exc
+    except DataAPISQLUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_unavailable",
+        ) from exc
+    except DataAPIConfigurationError as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_not_configured",
+            exc=exc,
+        )
+    except DataAPIInvalidResponse as exc:
+        _bridge_unavailable(
+            request,
+            detail="invalid_data_api_response",
+            exc=exc,
+        )
+    except DataAPIUnavailable as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_unavailable",
+            exc=exc,
+        )
+
+
+@router.get("/tickets/{ticket_tracking_id}/history")
+def accounting_ticket_history(
+    ticket_tracking_id: int,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    _ = current_user
+
+    try:
+        return get_accounting_ticket_history(
+            ticket_tracking_id=ticket_tracking_id,
+        )
+    except DataAPITicketNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="accounting_ticket_not_found",
+        ) from exc
+    except DataAPIEdgeRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_cloudflare_access_rejected",
+            exc=exc,
+        )
+    except DataAPIServiceAuthRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_accounting_service_auth_rejected",
+            exc=exc,
+        )
+    except DataAPISQLCapacityUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_capacity_unavailable",
+        ) from exc
+    except DataAPISQLUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_unavailable",
+        ) from exc
+    except DataAPIConfigurationError as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_not_configured",
+            exc=exc,
+        )
+    except DataAPIInvalidResponse as exc:
+        _bridge_unavailable(
+            request,
+            detail="invalid_data_api_response",
+            exc=exc,
+        )
+    except DataAPIUnavailable as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_unavailable",
+            exc=exc,
+        )
+
+
+
+@router.patch("/tickets/{ticket_tracking_id}", dependencies=[Depends(require_origin)])
+def accounting_ticket_update(
+    ticket_tracking_id: int,
+    update_request: AccountingTicketUpdateRequest,
+    request: Request,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    # Accounting now resolves app-specific authorization through
+    # Security.RiggsApplicationAccess. ADMIN and ACCOUNTING may edit tickets;
+    # VIEWER remains read-only.
+    _require_accounting_write_access(current_user)
+
+    delegated_session_id = _accounting_delegated_session_for_write(
+        request,
+        current_user,
+    )
+
+    try:
+        return update_accounting_ticket(
+            ticket_tracking_id=ticket_tracking_id,
+            ticket_status=update_request.ticketStatus,
+            notes=(update_request.notes.strip() if update_request.notes else None),
+            expected_row_version=update_request.expectedRowVersion,
+            actor_eid=current_user.eid,
+            delegated_session_id=delegated_session_id,
+        )
+    except DataAPITicketNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="accounting_ticket_not_found",
+        ) from exc
+    except DataAPITicketVoided as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="accounting_ticket_voided",
+        ) from exc
+    except DataAPITicketConcurrencyConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="accounting_ticket_changed",
+        ) from exc
+    except DataAPIActorNotAuthorized as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="accounting_user_not_authorized",
+        ) from exc
+    except DataAPIInvalidTicketStatus as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="invalid_accounting_ticket_status",
+        ) from exc
+    except DataAPIRequestRejected as exc:
+        if exc.detail in {
+            "missing_delegated_session",
+            "delegated_session_expired",
+            "delegated_session_actor_mismatch",
+        }:
+            # Delegated sessions are process-local to the bridge. If that
+            # bridge-side session is gone or no longer matches the actor, the
+            # Accounting login is no longer usable for writes. Clear the full
+            # app session and force a fresh Microsoft login.
+            _bridge_unavailable(
+                request,
+                detail=exc.detail,
+                exc=exc,
+            )
+
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.detail,
+        ) from exc
+    except DataAPIEdgeRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_cloudflare_access_rejected",
+            exc=exc,
+        )
+    except DataAPIServiceAuthRejected as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_accounting_service_auth_rejected",
+            exc=exc,
+        )
+    except DataAPISQLCapacityUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_capacity_unavailable",
+        ) from exc
+    except DataAPISQLUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="sql_unavailable",
+        ) from exc
+    except DataAPIConfigurationError as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_not_configured",
+            exc=exc,
+        )
+    except DataAPIInvalidResponse as exc:
+        _bridge_unavailable(
+            request,
+            detail="invalid_data_api_response",
+            exc=exc,
+        )
+    except DataAPIUnavailable as exc:
+        _bridge_unavailable(
+            request,
+            detail="data_api_unavailable",
+            exc=exc,
+        )
+
+
+# -----------------------------------------------------------------------------
+# Frontend
+# -----------------------------------------------------------------------------
+
+# Explicit read preview is local-only and limited to the existing pilot admin.
+from .accounting_projects_contract import SaveRetentionReview
+from .accounting_api import get_accounting_projects, save_accounting_retention_review
+
+def accounting_read_allowed(user: CurrentUser) -> bool:
+    if settings.auth_mode == "entra":
+        return user.app_role in {"ADMIN", "ACCOUNTING", "VIEWER"}
+    return (
+        settings.auth_mode == "dev"
+        and not settings.is_production_runtime
+        and settings.accounting_projects_dev_read_enabled
+        and user.eid == 2021
+        and user.app_role == "ADMIN"
+    )
+
+def projects_allowed(user):
+    return settings.accounting_projects_enabled and accounting_read_allowed(user)
+
+def contracts_allowed(user):
+    return settings.accounting_contracts_enabled and accounting_read_allowed(user)
+
+
+def project_writes_allowed(user):
+    return bool(projects_allowed(user) and settings.auth_mode=='entra' and settings.accounting_project_followup_writes_enabled and user.app_role in {'ADMIN','ACCOUNTING'})
+
+def _project_result(call):
+    try:
+        return JSONResponse(call(),headers={'Cache-Control':'private, no-store'})
+    except DataAPIActorNotAuthorized:
+        raise HTTPException(403,'accounting_project_forbidden') from None
+    except DataAPIRequestRejected as exc:
+        raise HTTPException(exc.status_code if exc.status_code in {404,409,422} else 503,'accounting_project_request_rejected') from None
+    except (DataAPIConfigurationError,DataAPIEdgeRejected,DataAPIServiceAuthRejected,DataAPIInvalidResponse,DataAPISQLCapacityUnavailable,DataAPISQLUnavailable,DataAPIUnavailable):
+        raise HTTPException(503,'accounting_projects_unavailable') from None
+
+@router.get("/contracts")
+def accounting_contracts(current_user: CurrentUser = Depends(get_current_user)):
+    if not contracts_allowed(current_user):
+        raise HTTPException(403, "accounting_contracts_forbidden")
+    return _project_result(lambda: get_accounting_contracts(actor_eid=current_user.eid))
+
+
+@router.get('/projects')
+def accounting_projects(current_user: CurrentUser=Depends(get_current_user)):
+    if not projects_allowed(current_user): raise HTTPException(403,'accounting_project_forbidden')
+    return _project_result(lambda:get_accounting_projects(actor_eid=current_user.eid))
+
+@router.post('/projects/{job_id}/retention-review',dependencies=[Depends(require_origin)])
+def accounting_project_retention_review(job_id:int,body:SaveRetentionReview,current_user:CurrentUser=Depends(get_current_user)):
+    if not project_writes_allowed(current_user): raise HTTPException(403,'accounting_project_forbidden')
+    if job_id<=0 or job_id==24 or job_id>2147483647: raise HTTPException(404,'accounting_project_not_found')
+    return _project_result(lambda:save_accounting_retention_review(actor_eid=current_user.eid,job_id=job_id,body=body))

@@ -53,6 +53,8 @@ from .auth import (
     suppress_unchanged_passive_cookie,
 )
 from .config import get_settings
+from . import accounting_auth, accounting_api
+from .accounting_routes import router as accounting_router
 from .project_setup_reviewers import can_review_project_setup, can_edit_project_setup, require_project_setup_reviewer
 from .cognito_general import general_request
 from .data_api import (
@@ -199,6 +201,7 @@ oauth.register(
     },
 )
 app.include_router(create_power_platform_router(oauth=oauth, settings=settings))
+app.include_router(accounting_router)
 
 
 _AUTH_ERROR_CODES = {
@@ -211,6 +214,9 @@ _AUTH_ERROR_CODES = {
     "delegated_auth_configuration_unavailable",
     "bid_log_user_not_authorized",
     "bid_log_identity_conflict",
+    "portal_identity_conflict",
+    "accounting_user_not_authorized",
+    "accounting_identity_conflict",
     "data_api_cloudflare_access_rejected",
     "data_api_bid_log_service_auth_rejected",
     "sql_capacity_unavailable",
@@ -1238,33 +1244,26 @@ async def auth_callback(
         is not None
     }
 
+    current_user = None
+    bid_error = None
     try:
-        current_user = (
-            await run_in_threadpool(
-                resolve_entra_user,
-                identity,
-            )
-        )
+        current_user = await run_in_threadpool(resolve_entra_user, identity)
+    except HTTPException as exc:
+        bid_error = exc
 
+    try:
+        accounting_user = await run_in_threadpool(
+            accounting_auth.login_accounting_user, identity, current_user, bid_error
+        ) if getattr(settings, "accounting_module_enabled", False) else None
+        if current_user is None and accounting_user is None:
+            raise bid_error or HTTPException(403, "bid_log_user_not_authorized")
     except HTTPException as exc:
         request.session.clear()
-
-        detail = (
-            exc.detail
-            if isinstance(
-                exc.detail,
-                str,
-            )
-            else "data_api_unavailable"
-        )
-
-        return _auth_error_redirect(
-            detail
-        )
+        return _auth_error_redirect(exc.detail if isinstance(exc.detail, str) else "data_api_unavailable")
 
     delegated_session_id = None
 
-    if settings.bid_log_delegated_auth_enabled:
+    if current_user is not None and settings.bid_log_delegated_auth_enabled:
         microsoft_access_token = str(
             token.get(
                 "access_token"
@@ -1372,11 +1371,31 @@ async def auth_callback(
         )
     )
 
+    accounting_handle = None
+    if accounting_user is not None and getattr(settings, "accounting_delegated_auth_enabled", False):
+        assertion = str(token.get("access_token") or "").strip()
+        if assertion:
+            try:
+                result = await run_in_threadpool(accounting_api.create_accounting_delegated_session,
+                    user_assertion=assertion, actor_eid=accounting_user.eid, request_id=str(uuid4()))
+                handle = result.get("sessionId")
+                if (isinstance(handle, str) and handle.strip() and
+                        result.get("eid") == accounting_user.eid and
+                        str(result.get("entraObjectId", "")).lower() == accounting_user.entra_object_id.lower()):
+                    accounting_handle = handle
+            except accounting_api.DataAPIError:
+                # Existing Bridge Accounting durable fallback is intentional.
+                pass
+    if current_user is None:
+        return_to = "/accounting/contracts" if return_to.rstrip("/") == "/accounting/contracts" else "/accounting"
+    elif return_to.startswith("/accounting") and accounting_user is None:
+        return_to = "/"
+
     # Optional one-login Power Platform token acquisition. THIS IS NEVER
     # REQUIRED FOR BID LOG SIGN-IN, and only this already-authorized owner
     # may create a token vault record. The login refresh token never enters
     # the browser session; Microsoft errors are intentionally nonfatal.
-    if (settings.power_platform_sso_enabled
+    if (current_user is not None and settings.power_platform_sso_enabled
             and settings.power_platform_refresh_enabled
             and settings.power_platform_monitoring_enabled
             and can_view_administration(current_user, identity)):
@@ -1403,6 +1422,14 @@ async def auth_callback(
     request.session[
         "session_revision"
     ] = settings.session_revision
+
+    if getattr(settings, "accounting_module_enabled", False):
+        from time import time
+        request.session["portal_principal"] = accounting_auth.principal_key(current_user or accounting_user)
+        request.session["last_activity_at"] = int(time())
+        if accounting_handle:
+            request.session["accounting_delegated_session_id"] = accounting_handle
+            request.session["accounting_delegated_actor_eid"] = accounting_user.eid
 
     if delegated_session_id:
         request.session[
@@ -1460,6 +1487,11 @@ def auth_me(
     )
     payload["canReviewProjectSetup"] = can_review_project_setup(current_user)
     payload["canEditProjectSetup"] = can_edit_project_setup(current_user)
+    if getattr(settings, "accounting_module_enabled", False):
+        account = accounting_auth.optional_accounting_user(current_user, request.session.get("entra_identity"))
+        payload["canViewAccounting"] = account is not None
+        if account is not None and settings.auth_mode != "dev":
+            request.session["portal_principal"] = accounting_auth.principal_key(current_user)
     return payload
 
 
@@ -1923,6 +1955,8 @@ async def bid_log_usage_end_proxy(
 async def auth_logout(
     request: Request,
 ):
+    account_handle = request.session.get("accounting_delegated_session_id")
+    account_eid = request.session.get("accounting_delegated_actor_eid")
     (
         delegated_session_id,
         actor_eid,
@@ -1934,6 +1968,13 @@ async def auth_logout(
         delegated_session_id,
         actor_eid,
     )
+
+    if isinstance(account_handle, str) and account_handle and type(account_eid) is int:
+        try:
+            await run_in_threadpool(accounting_api.delete_accounting_delegated_session,
+                delegated_session_id=account_handle, actor_eid=account_eid, request_id=str(uuid4()))
+        except accounting_api.DataAPIError:
+            pass
 
     microsoft_logout_url = (
         await _entra_end_session_url()

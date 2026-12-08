@@ -15,10 +15,11 @@ class PreviewSourceTests(unittest.TestCase):
     def test_sql_ownership_not_reimplemented_in_browser(self):
         editor=(ROOT/'frontend/src/ProjectSetupEditor.jsx').read_text()
         self.assertIn('if (!author && !selection?.setupId)',editor)
-        self.assertIn('if (saving.current || busy || !record || !author || conflict) return',editor)
+        # N5 added the initialization fence; require it alongside the original author/conflict guards.
+        self.assertIn('if (saving.current || busy || !record || !author || conflict || initializationLocked) return',editor)
         self.assertIn('record && author &&',editor)
         self.assertIn('UNDER DEVELOPMENT · VIEW ONLY',editor)
-        self.assertIn('disabled={busy||uncertain||conflict||!inspector}',editor)
+        self.assertIn('<fieldset className="cognito-general-fields project-setup-fields" disabled={busy||uncertain||conflict||initializationLocked||!inspector}>',editor)
         src=(ROOT/'backend/app/project_setup_reviewers.py').read_text()
         self.assertIn('MANAGEMENT_ADMIN',src)
         self.assertIn('== "ADMIN"',src)
