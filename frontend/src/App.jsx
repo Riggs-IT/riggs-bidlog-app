@@ -5569,7 +5569,12 @@ export default function App() {
       <header className="topbar">
         <div className="brand-area">
           <div className="brand">
-            <RiggsApplicationMenu currentModule="bid-log" canViewBidLog={true} canViewAccounting={user.canViewAccounting === true} />
+            <RiggsApplicationMenu
+              currentModule="bid-log"
+              canViewBidLog={true}
+              canViewAccounting={user.canViewAccounting === true}
+              canViewAccountingContracts={user.canViewAccountingContracts === true}
+            />
 
             <div className="brand-copy">
               <strong>Bid Log</strong>

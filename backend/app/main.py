@@ -54,7 +54,7 @@ from .auth import (
 )
 from .config import get_settings
 from . import accounting_auth, accounting_api
-from .accounting_routes import router as accounting_router
+from .accounting_routes import contracts_allowed, router as accounting_router
 from .project_setup_reviewers import can_review_project_setup, can_edit_project_setup, require_project_setup_reviewer
 from .cognito_general import general_request
 from .data_api import (
@@ -1490,6 +1490,7 @@ def auth_me(
     if getattr(settings, "accounting_module_enabled", False):
         account = accounting_auth.optional_accounting_user(current_user, request.session.get("entra_identity"))
         payload["canViewAccounting"] = account is not None
+        payload["canViewAccountingContracts"] = account is not None and contracts_allowed(account)
         if account is not None and settings.auth_mode != "dev":
             request.session["portal_principal"] = accounting_auth.principal_key(current_user)
     return payload
