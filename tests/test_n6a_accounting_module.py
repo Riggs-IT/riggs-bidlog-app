@@ -3,6 +3,7 @@ Run on a disposable candidate. No test uses production identity or credentials.
 """
 import base64
 import json
+import os
 import time
 import unittest
 from contextlib import ExitStack
@@ -28,22 +29,25 @@ WRITE={'X-Riggs-Accounting-Write':'1','Origin':ORIGIN,'Content-Type':'applicatio
 
 class AccountingModuleTests(unittest.TestCase):
     def setUp(self):
+        self.stack=ExitStack();self.addCleanup(self.stack.close)
+        self.stack.enter_context(patch.dict(os.environ, {
+            "ACCOUNTING_MODULE_ENABLED": "false", "ACCOUNTING_CONTRACTS_ENABLED": "false"
+        }))
         self.cfg=Settings(_env_file=None,auth_mode='entra',entra_tenant_id=TENANT,
             entra_client_id=OTHER,entra_client_secret='test-only',entra_redirect_uri=ORIGIN+'/api/auth/callback',
-            session_secret=SECRET,accounting_module_enabled=True,accounting_ticket_writes_enabled=False,
+            session_secret=SECRET,accounting_ticket_writes_enabled=False,
             n6_accounting_review_enabled=True, data_api_client_token='test-bid',
             data_api_cf_access_client_id='bid-edge',data_api_cf_access_client_secret='bid-edge-secret',
             accounting_data_api_client_token='test-account',accounting_data_api_cf_access_client_id='account-edge',
             accounting_data_api_cf_access_client_secret='account-edge-secret')
-        self.stack=ExitStack();self.addCleanup(self.stack.close)
-        for mod in (bid,account,api,routes):self.stack.enter_context(patch.object(mod,'settings',self.cfg))
+        for mod in (bid,account,api,routes,api.shared_transport):self.stack.enter_context(patch.object(mod,'settings',self.cfg))
         self.bid_lookup=self.stack.enter_context(patch.object(bid,'resolve_bid_log_user',side_effect=DataAPIUserNotFound()))
         self.account_role='ACCOUNTING';self.account_eid=42;self.account_oid=OID;self.account_status=200
         self.requests=[]
         self.numbering_status={"setupId":"cfe95e14-91aa-50f6-88fc-e11fd96650d5","state":"ABSENT","operationId":None,"jobNumber":None,"draftRevision":None,"jobListId":None,"assignmentEnabled":False}
         def transport(req):
             self.requests.append(req)
-            if req.url.path=='/v1/access/accounting/resolve':
+            if req.url.path=='/v1/access/bid-log/accounting/resolve':
                 if self.account_status!=200:return httpx.Response(self.account_status,json={'detail':'accounting_user_not_found'})
                 return httpx.Response(200,json={'eid':self.account_eid,'itUserId':123,'displayName':'Synthetic User','entraObjectId':self.account_oid,'appRole':self.account_role})
             if req.url.path=='/v1/accounting/tickets':return httpx.Response(200,json=[])
@@ -79,15 +83,19 @@ class AccountingModuleTests(unittest.TestCase):
     def test_bid_only_no_accounting_access(self):
         self.bid_access();self.account_status=404
         self.assertEqual(self.client.get('/api/accounting/tickets').status_code,403);self.assertEqual(self.client.get('/bid-only').status_code,200)
-        self.assertEqual([x.url.path for x in self.requests],['/v1/access/accounting/resolve'])
-    def test_gate_off_no_upstream_calls(self):
-        self.cfg.accounting_module_enabled=False
-        self.assertEqual(self.client.get('/api/accounting/tickets').status_code,404);self.assertFalse(self.requests)
+        self.assertEqual([x.url.path for x in self.requests],['/v1/access/bid-log/accounting/resolve'])
+    def test_native_profile_works_with_legacy_disabled_environment(self):
+        response = self.client.get('/api/accounting/me')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()['contractsEnabled'])
+        self.assertEqual([r.url.path for r in self.requests], ['/v1/access/bid-log/accounting/resolve'])
     def test_missing_accounting_token_and_equal_bid_credentials_fail_closed(self):
         self.cfg.accounting_data_api_client_token=''
-        self.assertEqual(self.client.get('/api/accounting/tickets').status_code,503);self.assertFalse(self.requests)
+        self.assertEqual(self.client.get('/api/accounting/tickets').status_code,503)
+        self.assertTrue(all(r.url.path == '/v1/access/bid-log/accounting/resolve' for r in self.requests))
         self.cfg.accounting_data_api_client_token=self.cfg.data_api_client_token
-        self.assertEqual(self.client.get('/api/accounting/tickets').status_code,503);self.assertFalse(self.requests)
+        self.assertEqual(self.client.get('/api/accounting/tickets').status_code,503)
+        self.assertTrue(all(r.url.path == '/v1/access/bid-log/accounting/resolve' for r in self.requests))
     def test_domain_outage_does_not_clear_bid_cookie(self):
         self.bid_access();self.account_status=503
         self.assertEqual(self.client.get('/api/accounting/tickets').status_code,503);self.assertEqual(self.client.get('/bid-only').status_code,200)
@@ -109,7 +117,7 @@ class AccountingModuleTests(unittest.TestCase):
         self.assertFalse(self.client.get('/api/accounting/me').json()['ticketWritesEnabled'])
         for path,method,body in [('/tickets/17','PATCH',{'ticketStatus':'PENDING','expectedRowVersion':'0000000000000001'}),('/tickets/sync','POST',{}),('/tickets/manual','POST',{'ticketDate':'2026-01-01','jobNumber':'01','jobName':'Synthetic'})]:
             self.assertEqual(self.client.request(method,'/api/accounting'+path,headers=WRITE,json=body).status_code,403)
-        self.assertTrue(all(x.url.path=='/v1/access/accounting/resolve' for x in self.requests))
+        self.assertTrue(all(x.url.path=='/v1/access/bid-log/accounting/resolve' for x in self.requests))
     def test_ticket_write_gate_origin_and_revision(self):
         payload={'ticketStatus':'PENDING','expectedRowVersion':'0000000000000001'}
         self.assertEqual(self.client.patch('/api/accounting/tickets/17',headers=WRITE,json=payload).status_code,403)
@@ -147,7 +155,7 @@ class AccountingModuleTests(unittest.TestCase):
         self.assertEqual(self.client.get(url).status_code,403)
         self.account_role='ACCOUNTING';self.account_status=404
         self.assertEqual(self.client.get(url).status_code,403)
-        self.assertTrue(all(x.url.path=='/v1/access/accounting/resolve' for x in self.requests))
+        self.assertTrue(all(x.url.path=='/v1/access/bid-log/accounting/resolve' for x in self.requests))
     def test_numbering_status_invalid_and_unverified_identity(self):
         self.account_eid=2021;self.session();base=self.numbering_status
         for delta in ({'assignmentEnabled':True},{'jobListId':24},{'state':'PROMOTED_QA'},{'setupId':OTHER},{'intent':{}}):

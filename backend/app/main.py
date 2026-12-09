@@ -1254,7 +1254,7 @@ async def auth_callback(
     try:
         accounting_user = await run_in_threadpool(
             accounting_auth.login_accounting_user, identity, current_user, bid_error
-        ) if getattr(settings, "accounting_module_enabled", False) else None
+        )
         if current_user is None and accounting_user is None:
             raise bid_error or HTTPException(403, "bid_log_user_not_authorized")
     except HTTPException as exc:
@@ -1423,13 +1423,12 @@ async def auth_callback(
         "session_revision"
     ] = settings.session_revision
 
-    if getattr(settings, "accounting_module_enabled", False):
-        from time import time
-        request.session["portal_principal"] = accounting_auth.principal_key(current_user or accounting_user)
-        request.session["last_activity_at"] = int(time())
-        if accounting_handle:
-            request.session["accounting_delegated_session_id"] = accounting_handle
-            request.session["accounting_delegated_actor_eid"] = accounting_user.eid
+    from time import time
+    request.session["portal_principal"] = accounting_auth.principal_key(current_user or accounting_user)
+    request.session["last_activity_at"] = int(time())
+    if accounting_handle:
+        request.session["accounting_delegated_session_id"] = accounting_handle
+        request.session["accounting_delegated_actor_eid"] = accounting_user.eid
 
     if delegated_session_id:
         request.session[
@@ -1487,12 +1486,11 @@ def auth_me(
     )
     payload["canReviewProjectSetup"] = can_review_project_setup(current_user)
     payload["canEditProjectSetup"] = can_edit_project_setup(current_user)
-    if getattr(settings, "accounting_module_enabled", False):
-        account = accounting_auth.optional_accounting_user(current_user, request.session.get("entra_identity"))
-        payload["canViewAccounting"] = account is not None
-        payload["canViewAccountingContracts"] = account is not None and contracts_allowed(account)
-        if account is not None and settings.auth_mode != "dev":
-            request.session["portal_principal"] = accounting_auth.principal_key(current_user)
+    account = accounting_auth.optional_accounting_user(current_user, request.session.get("entra_identity"))
+    payload["canViewAccounting"] = account is not None
+    payload["canViewAccountingContracts"] = account is not None and contracts_allowed(account)
+    if account is not None and settings.auth_mode != "dev":
+        request.session["portal_principal"] = accounting_auth.principal_key(current_user)
     return payload
 
 

@@ -19,7 +19,7 @@ test('only the authenticated header R becomes the launcher; existing header nav 
   assert.match(menu, /className="brand-mark riggs-app-launcher" type="button"/);
   assert.match(menu, /aria-haspopup="dialog" aria-expanded=\{open\}/);
 });
-test('Bid Log always lists Accounting and routes to the workspace available to the session', async t => {
+test('Bid Log always opens native Contracts and preserves same-tab navigation', async t => {
   const vite = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
     server: {middlewareMode: true}, appType: 'custom', logLevel: 'silent',
@@ -27,7 +27,7 @@ test('Bid Log always lists Accounting and routes to the workspace available to t
   t.after(() => vite.close());
   const {default: Menu} = await vite.ssrLoadModule('/src/RiggsApplicationMenu.jsx');
   const ops = ['Operations', 'https://ops.riggscompanies.com/'];
-  const standaloneAccounting = ['Accounting', 'https://accounting.riggscompanies.com/'];
+  const accounting = ['Accounting', '/accounting/contracts'];
   const links = props => {
     const html = renderToStaticMarkup(React.createElement(Menu, props));
     assert.doesNotMatch(html, /target=|window\.open/);
@@ -35,15 +35,13 @@ test('Bid Log always lists Accounting and routes to the workspace available to t
       .map(([, href, label]) => [label, href]);
   };
   assert.deepEqual(links({canViewAccounting: true, canViewAccountingContracts: true}),
-    [['Accounting', '/accounting/contracts'], ops]);
-  assert.deepEqual(links({canViewAccounting: true}), [['Accounting', '/accounting'], ops]);
-  assert.deepEqual(links({}), [standaloneAccounting, ops]);
-  assert.deepEqual(links({canViewAccounting: false, canViewAccountingContracts: false}), [standaloneAccounting, ops]);
-  assert.deepEqual(links({canViewAccounting: false, canViewAccountingContracts: true}), [standaloneAccounting, ops]);
+    [accounting, ops]);
+  assert.deepEqual(links({canViewAccounting: true}), [accounting, ops]);
+  assert.deepEqual(links({}), [accounting, ops]);
+  assert.deepEqual(links({canViewAccounting: false, canViewAccountingContracts: false}), [accounting, ops]);
+  assert.deepEqual(links({canViewAccounting: false, canViewAccountingContracts: true}), [accounting, ops]);
   assert.deepEqual(links({currentModule: 'accounting', canViewBidLog: false}), [ops]);
   assert.deepEqual(links({currentModule: 'accounting', canViewBidLog: true}), [['Bid Log', '/'], ops]);
-  assert.match(app, /canViewAccounting=\{user\.canViewAccounting === true\}/);
-  assert.match(app, /canViewAccountingContracts=\{user\.canViewAccountingContracts === true\}/);
 });
 test('native modal, backdrop handling, Escape, close and focus return', () => {
   assert.match(menu, /\.showModal\(\)/);

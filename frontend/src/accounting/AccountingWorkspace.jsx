@@ -2219,7 +2219,7 @@ function AccountingWorkspace() {
       <header className="topbar">
         <div className="brand-area">
           <div className="brand">
-            <RiggsApplicationMenu currentModule="accounting" canViewBidLog={user.canViewBidLog === true} canViewAccounting={true} />
+            <RiggsApplicationMenu currentModule="accounting" canViewBidLog={user.canViewBidLog === true} />
             <div className="brand-copy">
               <strong>Accounting</strong>
               <span>Riggs Companies</span>

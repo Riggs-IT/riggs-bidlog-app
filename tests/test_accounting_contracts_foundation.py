@@ -1,15 +1,15 @@
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
 
 import test_n6a_accounting_module as base
-from backend.app import accounting_api as api, accounting_routes as routes
+from backend.app import accounting_api as api, accounting_routes as routes, main
 
 URL = "/api/accounting/contracts"
-UPSTREAM_PATH = "/v1/project-setups/accounting/contracts"
+UPSTREAM_PATH = "/v1/bid-log/accounting/contracts"
 
 
 class ContractListTests(unittest.TestCase):
@@ -18,7 +18,9 @@ class ContractListTests(unittest.TestCase):
 
     def setUp(self):
         base.AccountingModuleTests.setUp(self)
-        self.cfg.accounting_contracts_enabled = True
+        self.cfg.accounting_data_api_client_token = ""
+        self.cfg.accounting_data_api_cf_access_client_id = ""
+        self.cfg.accounting_data_api_cf_access_client_secret = ""
         self.cfg.accounting_projects_enabled = False
         self.reader_requests = []
         existing_client = api._get_http_client()
@@ -47,17 +49,43 @@ class ContractListTests(unittest.TestCase):
                 request = self.reader_requests[-1]
                 self.assertEqual(request.method, "GET")
                 self.assertEqual(request.headers["X-Riggs-User-EID"], "42")
-                self.assertEqual(request.headers["X-Riggs-Client-Token"], self.cfg.accounting_data_api_client_token)
+                self.assertEqual(request.headers["X-Riggs-Client-Token"], self.cfg.data_api_client_token)
+                self.assertEqual(request.headers["CF-Access-Client-Id"], self.cfg.data_api_cf_access_client_id)
+                self.assertEqual(request.headers["CF-Access-Client-Secret"], self.cfg.data_api_cf_access_client_secret)
         self.assertEqual(len(self.reader_requests), 3)
         self.assertEqual(self.client.get("/bid-only").status_code, 403)
 
-    def test_module_and_contracts_gates(self):
-        self.cfg.accounting_contracts_enabled = False
-        self.assertFalse(self.client.get("/api/accounting/me").json()["contractsEnabled"])
-        self.assertEqual(self.client.get(URL).status_code, 403)
-        self.cfg.accounting_module_enabled = False
-        self.assertEqual(self.client.get(URL).status_code, 404)
-        self.assertFalse(self.reader_requests)
+    def test_contracts_read_with_old_flags_and_no_dedicated_accounting_credentials(self):
+        profile = self.client.get("/api/accounting/me")
+        self.assertEqual(profile.status_code, 200, profile.text)
+        self.assertTrue(profile.json()["contractsEnabled"])
+        response = self.client.get(URL)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(len(self.reader_requests), 1)
+
+    def test_accounting_only_login_opens_native_contracts_without_new_credentials(self):
+        self.stack.enter_context(patch.object(main, "settings", self.cfg))
+        oauth = SimpleNamespace(entra=SimpleNamespace(
+            authorize_access_token=AsyncMock(return_value={
+                "userinfo": {"oid": base.OID, "tid": base.TENANT}
+            })
+        ))
+        self.stack.enter_context(patch.object(main, "oauth", oauth))
+        self.client.app.add_api_route("/api/auth/callback", main.auth_callback, methods=["GET"])
+        self.session(portal_principal=None, auth_return_to="/accounting/contracts")
+        callback = self.client.get("/api/auth/callback", follow_redirects=False)
+        self.assertEqual(callback.status_code, 303, callback.text)
+        self.assertEqual(callback.headers["Location"], "/accounting/contracts")
+        profile = self.client.get("/api/accounting/me")
+        self.assertEqual(profile.status_code, 200, profile.text)
+        self.assertFalse(profile.json()["canViewBidLog"])
+        self.assertTrue(profile.json()["contractsEnabled"])
+        self.assertEqual(self.client.get(URL).status_code, 200)
+        self.assertEqual(self.client.get("/bid-only").status_code, 403)
+        for request in self.requests + self.reader_requests:
+            self.assertEqual(request.headers["X-Riggs-Client-Token"], self.cfg.data_api_client_token)
+            self.assertEqual(request.headers["CF-Access-Client-Id"], self.cfg.data_api_cf_access_client_id)
+            self.assertEqual(request.headers["CF-Access-Client-Secret"], self.cfg.data_api_cf_access_client_secret)
 
     def test_revocation_idle_and_signed_out(self):
         self.account_status = 404

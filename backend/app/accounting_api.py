@@ -128,8 +128,6 @@ def _request_headers(
     user_bearer_token: str | None = None,
     delegated_session_id: str | None = None,
 ) -> dict[str, str]:
-    if not settings.accounting_module_enabled:
-        raise DataAPIConfigurationError("Accounting module disabled.")
     if not (settings.accounting_data_api_client_token.strip()
             and settings.accounting_data_api_cf_access_client_id.strip()
             and settings.accounting_data_api_cf_access_client_secret.strip()):
@@ -359,7 +357,7 @@ def resolve_accounting_user(
     """
     Resolve an already-authenticated Microsoft Entra Object ID through:
 
-        POST /v1/access/accounting/resolve
+        POST /v1/access/bid-log/accounting/resolve
 
     Microsoft token validation and tenant validation happen in this application
     before this function is called.
@@ -374,14 +372,16 @@ def resolve_accounting_user(
 
     try:
         response = _get_http_client().post(
-            "/v1/access/accounting/resolve",
+            "/v1/access/bid-log/accounting/resolve",
             json={
                 "entraObjectId": normalized_object_id,
             },
-            headers=_request_headers(
+            headers=shared_transport._request_headers(
                 include_service_auth=True,
             ),
         )
+    except shared_transport.DataAPIConfigurationError as exc:
+        raise DataAPIConfigurationError("Portal credentials are unavailable.") from exc
     except httpx.TimeoutException as exc:
         raise DataAPIUnavailable(
             "Riggs Data API identity request timed out."
@@ -1186,7 +1186,26 @@ def save_accounting_retention_review(*,actor_eid,job_id,body):
 def get_accounting_contracts(*, actor_eid: int) -> dict:
     from .accounting_contracts_contract import ContractsList
 
-    result = _project_response(
-        'GET', '/v1/project-setups/accounting/contracts', actor_eid, ContractsList
-    )
-    return result.model_dump(mode='json')
+    try:
+        response = _get_http_client().get(
+            "/v1/bid-log/accounting/contracts",
+            headers=shared_transport._request_headers(
+                include_service_auth=True, actor_eid=actor_eid
+            ),
+        )
+    except shared_transport.DataAPIConfigurationError as exc:
+        raise DataAPIConfigurationError("Portal credentials are unavailable.") from exc
+    except httpx.RequestError as exc:
+        raise DataAPIUnavailable("Accounting contracts unavailable.") from exc
+    if response.status_code == 403 and _response_detail(response) == "project_setup_forbidden":
+        raise DataAPIActorNotAuthorized("Accounting contract access denied.")
+    _raise_common_failure(response, operation="Accounting contracts")
+    if response.status_code != 200:
+        raise DataAPIUnavailable("Accounting contracts unavailable.")
+    try:
+        result = ContractsList.model_validate(
+            _parse_json_object(response, operation="Accounting contracts")
+        )
+    except ValueError as exc:
+        raise DataAPIInvalidResponse("Invalid Accounting contracts response.") from exc
+    return result.model_dump(mode="json")

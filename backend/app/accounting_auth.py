@@ -198,10 +198,6 @@ def resolve_entra_user(identity: dict) -> CurrentUser:
 
 
 # Shared signed session contains identity only; roles are resolved on every request.
-def module_enabled():
-    return bool(getattr(settings, "accounting_module_enabled", False))
-
-
 def principal_key(user):
     return [user.eid, user.it_user_id, str(UUID(user.entra_object_id))]
 
@@ -214,8 +210,6 @@ def verify_pin(request, user):
 
 def optional_accounting_user(bid_user, identity=None):
     """Navigation discovery only; never used to authorize a ticket request."""
-    if not module_enabled():
-        return None
     try:
         user = resolve_dev_user() if settings.auth_mode == "dev" else resolve_entra_user(identity or {})
     except HTTPException:
@@ -226,8 +220,6 @@ def optional_accounting_user(bid_user, identity=None):
 
 
 def _accounting_user(request: Request, *, touch: bool):
-    if not module_enabled():
-        raise HTTPException(404, "accounting_module_disabled")
     if settings.auth_mode == "dev":
         user = resolve_dev_user()
         # Dev resolves real roles; project writes remain Entra-only.
@@ -283,8 +275,6 @@ def optional_bid_user(request, accounting_user):
 def login_accounting_user(identity, bid_user, bid_error):
     """An unavailable/absent domain is not authorization for it. A known identity
     conflict denies login; a valid Accounting-only identity can enter its module."""
-    if not module_enabled():
-        return None
     if bid_error is not None and not (bid_error.detail == "bid_log_user_not_authorized" or bid_error.status_code >= 500):
         raise bid_error
     try:

@@ -5,13 +5,11 @@ const APPLICATIONS = Object.freeze([
   Object.freeze({key: 'operations', label: 'Operations', href: 'https://ops.riggscompanies.com/'}),
 ]);
 
-export default function RiggsApplicationMenu({currentModule = "bid-log", canViewBidLog = true, canViewAccounting = false, canViewAccountingContracts = false}) {
+export default function RiggsApplicationMenu({currentModule = "bid-log", canViewBidLog = true}) {
   const dialog = useRef(null);
   const opener = useRef(null);
   const id = useId();
   const [open, setOpen] = useState(false);
-  const accountingLanding = canViewAccountingContracts ? '/accounting/contracts' : '/accounting';
-  const accountingHref = canViewAccounting ? accountingLanding : 'https://accounting.riggscompanies.com/';
   function show() {
     if (!dialog.current || dialog.current.open) return;
     dialog.current.showModal();
@@ -40,7 +38,7 @@ export default function RiggsApplicationMenu({currentModule = "bid-log", canView
       </header>
       <nav className="riggs-app-menu-links" aria-label="Riggs applications">
         {canViewBidLog && currentModule !== "bid-log" && <a href="/" onClick={close}><span>Bid Log</span><span aria-hidden="true">›</span></a>}
-        {currentModule === "bid-log" && <a href={accountingHref} onClick={close}><span>Accounting</span><span aria-hidden="true">›</span></a>}
+        {currentModule === "bid-log" && <a href="/accounting/contracts" onClick={close}><span>Accounting</span><span aria-hidden="true">›</span></a>}
         {APPLICATIONS.map(app => <a key={app.key} href={app.href}
           title={`Open ${app.label}`} onClick={close}>
           <span>{app.label}</span><span aria-hidden="true">›</span>

@@ -871,7 +871,7 @@ def projects_allowed(user):
     return settings.accounting_projects_enabled and accounting_read_allowed(user)
 
 def contracts_allowed(user):
-    return settings.accounting_contracts_enabled and accounting_read_allowed(user)
+    return accounting_read_allowed(user)
 
 
 def project_writes_allowed(user):

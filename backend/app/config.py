@@ -25,12 +25,10 @@ class Settings(BaseSettings):
     bid_log_delegated_writes_enabled: bool = False
     bid_log_award_async_enabled: bool = False  # gated independently from production API/worker
 
-    # N6A: opt-in module; separate server-side Accounting credentials.
-    accounting_module_enabled: bool = False
+    # Accounting write services retain dedicated credentials.
     accounting_ticket_writes_enabled: bool = False
     n6_accounting_review_enabled: bool = False
     accounting_delegated_auth_enabled: bool = False
-    accounting_contracts_enabled: bool = False
     accounting_projects_enabled: bool = False
     accounting_projects_dev_read_enabled: bool = False
     accounting_project_followup_writes_enabled: bool = False
@@ -121,7 +119,7 @@ class Settings(BaseSettings):
         if self.power_platform_sso_enabled and self.power_platform_refresh_enabled:
             scopes.append("offline_access")
 
-        if self.bid_log_delegated_auth_enabled or (self.accounting_module_enabled and self.accounting_delegated_auth_enabled):
+        if self.bid_log_delegated_auth_enabled or self.accounting_delegated_auth_enabled:
             delegated_scope = (
                 self.entra_data_api_scope
                 .strip()
@@ -151,7 +149,7 @@ class Settings(BaseSettings):
         if not base_configured:
             return False
 
-        if self.bid_log_delegated_auth_enabled or (self.accounting_module_enabled and self.accounting_delegated_auth_enabled):
+        if self.bid_log_delegated_auth_enabled or self.accounting_delegated_auth_enabled:
             return bool(
                 self.entra_data_api_scope
                 .strip()

@@ -5572,8 +5572,6 @@ export default function App() {
             <RiggsApplicationMenu
               currentModule="bid-log"
               canViewBidLog={true}
-              canViewAccounting={user.canViewAccounting === true}
-              canViewAccountingContracts={user.canViewAccountingContracts === true}
             />
 
             <div className="brand-copy">
