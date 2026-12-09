@@ -7,6 +7,10 @@ export function supplierName(name){
   return name;
 }
 export function documentPath(setupId){
+  if(Number.isSafeInteger(setupId)){
+    if(setupId<1||setupId>2147483647||[24,2147005027].includes(setupId))throw Error('Invalid project identity.');
+    return `/api/project-setups/jis/numbered/${setupId}/supplier-documents`;
+  }
   if(!validId(setupId)||setupId.toLowerCase()==='b83c8aa6-558b-545e-8bf8-7779236745f8')throw Error('Invalid project identity.');
   return `/api/project-setups/jis/${setupId}/supplier-documents`;
 }
@@ -15,7 +19,7 @@ export function validateDocument(row){
   supplierName(row.name);return row;
 }
 export function validateDocuments(body,setupId){
-  if(body?.setupId!==setupId||!Array.isArray(body.documents)||body.documents.length>1000)throw Error('Invalid document scope.');
+  if((Number.isSafeInteger(setupId)?body?.jobListId:body?.setupId)!==setupId||!Array.isArray(body.documents)||body.documents.length>1000)throw Error('Invalid document scope.');
   const rows=body.documents.map(validateDocument);if(new Set(rows.map(r=>r.operationId)).size!==rows.length)throw Error('Duplicate document receipt.');return rows;
 }
 export async function listDocuments(setupId,{signal,request=requestSetup}={}){
@@ -31,7 +35,7 @@ export function acceptedFilename(requested,actual){
 export async function cancelDocument(setupId,op,{request=requestSetup}={}){
   if(!validId(op))throw Error('Invalid upload identity.');
   const r=await request(`${documentPath(setupId)}/${op}/cancel`,{method:'POST',body:{}});
-  if(r.setupId!==setupId||r.operationId!==op||!['CANCELLED','TOO_LATE'].includes(r.result))throw Error('Invalid cancellation receipt.');
+  if((Number.isSafeInteger(setupId)?r.jobListId:r.setupId)!==setupId||r.operationId!==op||!['CANCELLED','TOO_LATE'].includes(r.result))throw Error('Invalid cancellation receipt.');
   return r.result;
 }
 export async function uploadDocument(setupId,category,file,{op=createSetupOperationId(),fetcher=fetch,signal}={}){
@@ -40,7 +44,7 @@ export async function uploadDocument(setupId,category,file,{op=createSetupOperat
   const r=await fetcher(`${documentPath(setupId)}/${category}/${op}`,{method:'POST',body:file,credentials:'same-origin',cache:'no-store',redirect:'error',...(signal?{signal}:{}),headers:{'Accept':'application/json','Content-Type':'application/pdf','X-Riggs-Setup-Write':'1','X-Riggs-Document-Name':filenameHeader(name)}});
   if(!r.ok)throw Error('Upload outcome not verified. Do not resend an uncertain upload.');
   const body=await r.json();const row=validateDocument(body?.document);
-  if(body.setupId!==setupId||row.operationId!==op||row.category!==category||!acceptedFilename(name,row.name)||row.size!==file.size)throw Error('Upload receipt mismatch. Do not resend.');
+  if((Number.isSafeInteger(setupId)?body.jobListId:body.setupId)!==setupId||row.operationId!==op||row.category!==category||!acceptedFilename(name,row.name)||row.size!==file.size)throw Error('Upload receipt mismatch. Do not resend.');
   return row;
 }
 export function downloadPath(setupId,row){

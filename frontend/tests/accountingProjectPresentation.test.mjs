@@ -8,12 +8,12 @@ const tickets=source('accounting/AccountingWorkspace.jsx');
 const styles=source('styles/10-active-projects.css');
 const css=source('accounting/AccountingWorkspace.css');
 test('any project row cell opens the same detail, including via keyboard',()=>{
-  const row=projects.match(/<tr className="bid-log-data-row accounting-project-row"[^]*?<\/tr>/)?.[0];
+  const row=projects.match(/<tr className="bid-log-data-row accounting-project-row active-project-data-row"[^]*?<\/tr>/)?.[0];
   assert.ok(row);
   assert.match(row,/tabIndex=\{0\}/);
-  assert.match(row,/onClick=\{\(\)=>setSelected\(projectKey\(row\)\)\}/);
+  assert.match(row,/onClick=\{event=>\{lastFocus.current=event.currentTarget;setSelected\(projectKey\(row\)\);\}\}/);
   assert.match(row,/event\.key==='Enter'\|\|event\.key===' '/);
-  assert.match(row,/event\.preventDefault\(\);setSelected\(projectKey\(row\)\)/);
+  assert.match(row,/event\.preventDefault\(\);lastFocus.current=event.currentTarget;setSelected\(projectKey\(row\)\)/);
   assert.doesNotMatch(row,/<button/);
 });
 test('project and follow-up labels keep actual state and do not claim payment',()=>{

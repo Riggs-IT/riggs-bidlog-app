@@ -1,0 +1,109 @@
+"""Exercise the Accounting Contracts list through its real portal HTTP adapter."""
+import unittest
+
+from backend.app.accounting_contracts_contract import ContractRow
+import test_accounting_contract_documents_bff as routes_test
+
+PILOT = 'cfe95e14-91aa-50f6-88fc-e11fd96650d5'
+PATH = '/api/accounting/contracts'
+
+
+def client_row(**changes):
+    row = {name: None for name, field in ContractRow.model_fields.items() if field.is_required()}
+    row.update(contractId=82, contractSide='CLIENT', jobName='School gym', gc='Pilot GC', revision=1,
+               contractStatus='Pending Contract from GC', vendorMatchState='NOT_APPLICABLE',
+               hasLegacyAttachments=False, identityChanged=False, capturedAtUtc='2026-12-08T07:20:00Z',
+               needsAccountingReview=False, awardClient=True)
+    return {**row, **changes}
+
+
+class AccountingAwardClients(unittest.TestCase):
+    def setUp(self):
+        routes_test.SupplierDocumentRoutes.setUp(self)
+        self.cfg.accounting_award_clients_enabled = True
+
+    def read(self, *items, path=PATH, included=None):
+        if included is None:
+            included = self.cfg.accounting_award_clients_enabled and self.cfg.auth_mode == 'entra' and self.user.eid == 2021
+        body = {'authority':'LEGACY_SNAPSHOT','items':list(items)}
+        if included:
+            body['awardClientsIncluded'] = True
+        self.response = (200, body)
+        return self.client.get(path, headers={'X-Riggs-User-EID':'18'})
+
+    def test_award_shows_the_same_read_only_client_before_setup_through_number_assignment(self):
+        self.user.app_role = 'VIEWER'
+        for phase in ({}, {'setupId':PILOT}, {'setupId':PILOT,'jobNumber':'1202','jobListId':801}):
+            with self.subTest(phase=phase):
+                result = self.read(client_row(**phase))
+                self.assertEqual(result.status_code, 200, result.text)
+                row, = result.json()['items']
+                self.assertEqual(row['contractId'], 82)
+                self.assertEqual(row['jobNumber'], phase.get('jobNumber'))
+                self.assertEqual(row['contractStatus'], 'Pending Contract from GC')
+                self.assertIsNone(row['contractAmount'])
+                self.assertTrue(row['awardClient'])
+                self.assertFalse(row['canReview'])
+                self.assertIn('no-store', result.headers['cache-control'])
+                req = self.requests[-1]
+                self.assertEqual((req.method, dict(req.url.params)), ('GET', {'includeAwardClients':'true'}))
+                self.assertEqual(req.headers['X-Riggs-User-EID'], '2021')
+        self.assertEqual(len(self.requests), 3)
+
+    def test_old_wire_and_feature_off_keep_imported_and_supplier_rows(self):
+        self.cfg.accounting_award_clients_enabled = False
+        imported = client_row(contractId=3, jobNumber='24506',jobListId=93)
+        imported.pop('awardClient')
+        supplier = client_row(contractId=4, setupId=PILOT, supplierCategory='rebarFiles', supplier='Rebar A',
+                              supplierType='Rebar', contractSide='SUPPLIER', vendorMatchState='UNMATCHED',
+                              needsAccountingReview=True, contractStatus='Pending PM Review')
+        supplier.pop('awardClient')
+        result = self.read(imported, supplier, path=PATH+'?includeAwardClients=true')
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(dict(self.requests[-1].url.params), {})
+        self.assertTrue(all('awardClient' not in r for r in result.json()['items']))
+        self.assertEqual(self.read(client_row()).status_code, 503)
+
+    def test_award_scope_never_enables_through_dev_or_other_readers(self):
+        for mode, actor, role in [('entra',42,'ACCOUNTING'), ('dev',2021,'ADMIN')]:
+            self.cfg.auth_mode, self.user.eid, self.user.app_role = mode, actor, role
+            self.cfg.accounting_projects_dev_read_enabled = True
+            result = self.read()
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(dict(self.requests[-1].url.params), {})
+        self.user.app_role = 'OPERATIONS'
+        self.assertEqual(self.read().status_code, 403)
+        self.assertEqual(len(self.requests), 2)
+
+    def test_invalid_joins_and_supplier_capabilities_fail_closed(self):
+        for delta in ({'setupId':None,'jobListId':3,'jobNumber':'1202'},
+                      {'setupId':PILOT,'jobListId':24,'jobNumber':'1202'},
+                      {'setupId':PILOT,'jobListId':88,'jobNumber':'11111'},
+                      {'setupId':'unknown'}, {'canReview':True}, {'needsAccountingReview':True},
+                      {'supplier':'Supplier A'}, {'contractSide':'SUPPLIER'}, {'hasLegacyAttachments':True},
+                      {'supplierCategory':'rebarFiles'}, {'sourceJisAmount':'100'}, {'identityChanged':True},
+                      {'sourceVersion':'sharepoint-etag'}, {'awardClient':False}):
+            with self.subTest(delta=delta):
+                self.assertEqual(self.read(client_row(**delta)).status_code, 503)
+        unnamed = client_row()
+        unnamed.pop('awardClient')
+        self.assertEqual(self.read(unnamed).status_code, 503)
+        self.assertEqual(self.read(client_row(),client_row()).status_code, 503)
+
+    def test_only_acknowledged_opt_in_can_report_an_empty_award_list(self):
+        self.assertEqual(self.read(included=False).status_code, 503)
+        self.assertEqual(self.read().json(), {'authority':'LEGACY_SNAPSHOT','awardClientsIncluded':True,'items':[]})
+        self.cfg.accounting_award_clients_enabled = False
+        self.assertEqual(self.read(included=True).status_code, 503)
+        self.assertEqual(self.read().json(), {'authority':'LEGACY_SNAPSHOT','items':[]})
+
+    def test_mixed_list_preserves_imported_rows_and_native_authority(self):
+        old = client_row(contractId=17, jobNumber='24506', jobListId=125, contractAmount='200.0000')
+        old.pop('awardClient')
+        result = self.read(old,client_row())
+        self.assertEqual(result.status_code, 200, result.text)
+        imported, awarded = result.json()['items']
+        self.assertNotIn('awardClient', imported)
+        self.assertTrue(awarded['awardClient'])
+        self.assertEqual(imported['contractAmount'], '200.0000')
+        self.assertIsNone(awarded['contractAmount'])

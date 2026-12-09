@@ -30,6 +30,15 @@ class Tests(unittest.TestCase):
         for bad in ({'actorEid':2021},{'expectedEntryId':966},{'coreChanges':{'jobNumber':'x'}},{'supplementalChanges':{'jobNumber':'x'}},{'coreChanges':{'surveyorITUserId':True}}):
             with self.assertRaises(ValidationError):AtomicJisProxyRequest.model_validate(self.body|bad)
 
+    def test_supplemental_only_destination_receipt(self):
+        for key,value,required in [('scope','New scope',True),('ownerName','New owner',True),('primaryConcreteAmount','0.0000',False)]:
+            body=self.body|{'coreChanges':None,'supplementalChanges':{key:value}}
+            receipt=self.receipt|{'coreChangedFields':[],'coreAuthority':self.receipt['coreAuthority']|{'revision':'A'*64},
+                'supplementalChangedFields':[key],'supplementalAuthority':self.receipt['supplementalAuthority']|{'values':dict.fromkeys(SUPPLEMENTAL_KEYS)|{key:value}},
+                'sharePointOutboxId':'9007199254740994' if required else None}
+            self.assertEqual(self.request(receipt,body=body)[0],receipt)
+            with self.assertRaises(data_api.DataAPIInvalidResponse):self.request(receipt|{'sharePointOutboxId':None if required else '9007199254740994'},body=body)
+
     def test_digest_recovery_only(self):
         body=dict(operationId=self.body['operationId'],expectedEntryId=1201,expectedJobNumber='30001',requestHash='A'*64)
         status=dict(result='RECEIPT_COMMITTED',jobListId=777,cognitoEntryId=1201,jobNumber='30001',operationId=body['operationId'],requestHash='A'*64)

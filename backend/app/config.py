@@ -26,8 +26,13 @@ class Settings(BaseSettings):
     bid_log_award_async_enabled: bool = False  # gated independently from production API/worker
 
     # Accounting write services retain dedicated credentials.
+    accounting_award_clients_enabled: bool = False
+    accounting_award_client_edits_enabled: bool = False
+    accounting_contract_documents_enabled: bool = False
+    accounting_contract_review_writes_enabled: bool = False
     accounting_ticket_writes_enabled: bool = False
     n6_accounting_review_enabled: bool = False
+    n6_numbering_assignment_enabled: bool = False
     accounting_delegated_auth_enabled: bool = False
     accounting_projects_enabled: bool = False
     accounting_projects_dev_read_enabled: bool = False

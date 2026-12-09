@@ -35,8 +35,8 @@ function compareProjectOrder(a,b) {
 export function filteredProjects(rows, tab, search) {
   const q=search.trim().toLowerCase();
   return rows.filter(r=>{
-    const match=tab==='all'||(tab==='numbering'&&r.pending)||(tab==='active'&&!r.pending&&r.completed===false)||(tab==='completed'&&!r.pending&&r.completed===true)||(tab==='retention'&&!r.pending&&(r.reviewState!=null||r.completed===true||r.reviewIdentityChanged));
-    return match&&(!q||[r.jobNumber,r.jobName,r.gc,r.pm,r.pe,r.purpose].some(x=>String(x??'').toLowerCase().includes(q)));
+    const match=tab==='all'||(tab==='current'&&(r.pending||r.completed!==true))||(tab==='numbering'&&r.pending)||(tab==='active'&&!r.pending&&r.completed===false)||(tab==='completed'&&!r.pending&&r.completed===true)||(tab==='retention'&&!r.pending&&(r.reviewState!=null||r.completed===true||r.reviewIdentityChanged));
+    return match&&(!q||[r.jobNumber,r.jobName,r.gc,r.pm,r.apm,r.pe,r.purpose,r.jobType,r.surveyor,r.superintendent,r.foreman,r.streetAddress,r.cityStateZip].some(x=>String(x??'').toLowerCase().includes(q)));
   }).sort(compareProjectOrder);
 }
 export function reviewLabel(row) {
@@ -56,4 +56,17 @@ export function reviewStatus(row) {
   const label=reviewLabel(row);
   const tone=row.reviewIdentityChanged||row.followUpDue?'warning':row.reviewState==='REVIEWED'?'success':'neutral';
   return {label,tone};
+}
+
+// Accounting facets only use fields returned by its own authorized directory.
+const FACETS=['pm','pe','jobType','purpose','superintendent','gc'];
+export function projectFacetRows(rows,search,facets={}){
+  return filteredProjects(rows,'all',search).filter(row=>FACETS.every(key=>!facets[key]||String(row[key]??'').trim()===facets[key]));
+}
+export function projectFacetOptions(rows,key){
+  if(!FACETS.includes(key))return [];
+  return [...new Set(rows.map(row=>String(row[key]??'').trim()).filter(Boolean))].sort(jobNumberOrder.compare);
+}
+export function projectCounts(rows){
+  return Object.fromEntries(['current','all','active','completed','numbering'].map(key=>[key,filteredProjects(rows,key,'').length]));
 }

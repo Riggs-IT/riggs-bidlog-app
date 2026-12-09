@@ -186,6 +186,34 @@ def _request_headers(
     return headers
 
 
+def _portal_read(native_path: str, *, actor_eid: int, actor_oid: str,
+                 legacy_path: str | None = None, params=None):
+    """Shared portal connection for native Accounting reads.
+
+    Only the local development app can use the known old read endpoint when
+    the additive Bridge route has not been installed. An authorization error,
+    missing business record, or failed request is never a fallback signal.
+    No mutations are retried through another service identity.
+    """
+    if type(actor_eid) is not int or not 0 < actor_eid <= 2147483647:
+        raise DataAPIConfigurationError("Accounting principal unavailable.")
+    try:
+        oid = str(UUID(actor_oid))
+        headers = shared_transport._request_headers(include_service_auth=True, actor_eid=actor_eid)
+    except (ValueError, TypeError, AttributeError, shared_transport.DataAPIConfigurationError) as exc:
+        raise DataAPIConfigurationError("Portal principal or connection unavailable.") from exc
+    headers["X-Riggs-Actor-Entra-OID"] = oid
+    client = _get_http_client()
+    response = client.get(native_path, params=params, headers=headers)
+    if (legacy_path and settings.auth_mode == "dev" and not settings.is_production_runtime
+            and response.status_code == 404 and _response_detail(response) == "Not Found"):
+        return client.get(legacy_path, params=params,
+                          headers=_request_headers(include_service_auth=True, actor_eid=actor_eid))
+    if response.status_code == 403 and _response_detail(response) == "portal_accounting_forbidden":
+        raise DataAPIActorNotAuthorized("Accounting access revoked or principal mismatch.")
+    return response
+
+
 def _response_detail(response: httpx.Response) -> str | None:
     try:
         payload = response.json()
@@ -306,10 +334,12 @@ def check_data_api_ready() -> dict:
     try:
         response = _get_http_client().get(
             "/ready",
-            headers=_request_headers(
+            headers=shared_transport._request_headers(
                 include_service_auth=False,
             ),
         )
+    except shared_transport.DataAPIConfigurationError as exc:
+        raise DataAPIConfigurationError("Portal connection unavailable.") from exc
     except httpx.TimeoutException as exc:
         raise DataAPIUnavailable(
             "Riggs Data API readiness request timed out."
@@ -552,6 +582,8 @@ def end_accounting_usage_session(
 
 def get_accounting_tickets(
     *,
+    actor_eid: int,
+    actor_oid: str,
     from_date: str | None = None,
     through_date: str | None = None,
     ticket_status: str | None = None,
@@ -577,13 +609,8 @@ def get_accounting_tickets(
         params["search"] = search
 
     try:
-        response = _get_http_client().get(
-            "/v1/accounting/tickets",
-            params=params,
-            headers=_request_headers(
-                include_service_auth=True,
-            ),
-        )
+        response = _portal_read("/v1/bid-log/accounting/tickets", legacy_path="/v1/accounting/tickets",
+                                actor_eid=actor_eid, actor_oid=actor_oid, params=params)
     except httpx.TimeoutException as exc:
         raise DataAPIUnavailable(
             "Riggs Data API ticket dashboard request timed out."
@@ -755,6 +782,8 @@ def delete_accounting_delegated_session(
 
 def get_accounting_ticket_detail(
     *,
+    actor_eid: int,
+    actor_oid: str,
     ticket_tracking_id: int,
 ) -> dict:
     """Load the authoritative Accounting ticket detail contract."""
@@ -765,12 +794,8 @@ def get_accounting_ticket_detail(
         )
 
     try:
-        response = _get_http_client().get(
-            f"/v1/accounting/tickets/{ticket_tracking_id}",
-            headers=_request_headers(
-                include_service_auth=True,
-            ),
-        )
+        response = _portal_read(f"/v1/bid-log/accounting/tickets/{ticket_tracking_id}", legacy_path=f"/v1/accounting/tickets/{ticket_tracking_id}",
+                                actor_eid=actor_eid, actor_oid=actor_oid)
     except httpx.TimeoutException as exc:
         raise DataAPIUnavailable(
             "Riggs Data API ticket detail request timed out."
@@ -805,6 +830,8 @@ def get_accounting_ticket_detail(
 
 def get_accounting_ticket_history(
     *,
+    actor_eid: int,
+    actor_oid: str,
     ticket_tracking_id: int,
 ) -> list[dict]:
     """Load the authoritative Accounting ticket audit history."""
@@ -815,12 +842,8 @@ def get_accounting_ticket_history(
         )
 
     try:
-        response = _get_http_client().get(
-            f"/v1/accounting/tickets/{ticket_tracking_id}/history",
-            headers=_request_headers(
-                include_service_auth=True,
-            ),
-        )
+        response = _portal_read(f"/v1/bid-log/accounting/tickets/{ticket_tracking_id}/history", legacy_path=f"/v1/accounting/tickets/{ticket_tracking_id}/history",
+                                actor_eid=actor_eid, actor_oid=actor_oid)
     except httpx.TimeoutException as exc:
         raise DataAPIUnavailable(
             "Riggs Data API ticket history request timed out."
@@ -863,6 +886,8 @@ def get_accounting_ticket_history(
 
 def get_accounting_manual_ticket_job_context(
     *,
+    actor_eid: int,
+    actor_oid: str,
     job_number: str,
 ) -> dict:
     normalized_job_number = str(job_number or "").strip()
@@ -872,13 +897,8 @@ def get_accounting_manual_ticket_job_context(
         )
 
     try:
-        response = _get_http_client().get(
-            "/v1/accounting/tickets/manual/job-context",
-            params={"jobNumber": normalized_job_number},
-            headers=_request_headers(
-                include_service_auth=True,
-            ),
-        )
+        response = _portal_read("/v1/bid-log/accounting/tickets/manual/job-context", legacy_path="/v1/accounting/tickets/manual/job-context",
+                                actor_eid=actor_eid, actor_oid=actor_oid, params={"jobNumber": normalized_job_number})
     except httpx.TimeoutException as exc:
         raise DataAPIUnavailable(
             "Riggs Data API manual Accounting job lookup timed out."
@@ -1109,13 +1129,13 @@ def update_accounting_ticket(
     )
 
 
-def get_numbering_review(*, actor_eid: int, proposed_number: str | None = None) -> dict:
+def get_numbering_review(*, actor_eid: int, actor_oid: str, proposed_number: str | None = None) -> dict:
     from .project_numbering_contract import NumberingReviewResponse
     if type(actor_eid) is not int or actor_eid != 2021:
         raise DataAPIActorNotAuthorized('N6 pilot actor required')
     params={} if proposed_number is None else {'proposedJobNumber':proposed_number}
     try:
-        response=_get_http_client().get('/v1/project-setups/accounting/numbering-review',params=params,headers=_request_headers(include_service_auth=True,actor_eid=actor_eid))
+        response=_portal_read('/v1/bid-log/accounting/numbering-review', legacy_path='/v1/project-setups/accounting/numbering-review', actor_eid=actor_eid, actor_oid=actor_oid, params=params)
     except httpx.RequestError as exc:
         raise DataAPIUnavailable('Numbering review unavailable') from exc
     if response.status_code==403 and _response_detail(response)=='project_setup_forbidden':
@@ -1134,12 +1154,12 @@ def get_numbering_review(*, actor_eid: int, proposed_number: str | None = None) 
         raise DataAPIInvalidResponse('Invalid numbering review') from exc
 
 
-def get_numbering_status(*, actor_eid: int) -> dict:
+def get_numbering_status(*, actor_eid: int, actor_oid: str) -> dict:
     from .project_numbering_status import NumberingStatus
     if type(actor_eid) is not int or actor_eid!=2021:
         raise DataAPIActorNotAuthorized('N6 pilot actor required')
     try:
-        response=_get_http_client().get('/v1/project-setups/accounting/numbering-status',headers=_request_headers(include_service_auth=True,actor_eid=actor_eid))
+        response=_portal_read('/v1/bid-log/accounting/numbering-status', legacy_path='/v1/project-setups/accounting/numbering-status', actor_eid=actor_eid, actor_oid=actor_oid)
     except httpx.RequestError as exc:
         raise DataAPIUnavailable('Numbering status unavailable') from exc
     if response.status_code==403 and _response_detail(response)=='project_setup_forbidden':
@@ -1160,7 +1180,7 @@ def _project_response(method, path, actor_eid, model, body=None):
         response=client.get(path,headers=headers) if method=='GET' else client.post(path,headers=headers,json=body)
     except httpx.RequestError as exc:
         raise DataAPIUnavailable('Accounting projects unavailable') from exc
-    if response.status_code==403 and _response_detail(response) in {'project_setup_forbidden','accounting_project_writes_disabled'}:
+    if response.status_code==403 and _response_detail(response) in {'project_setup_forbidden','accounting_project_writes_disabled','accounting_contract_review_writes_disabled','accounting_award_client_edits_disabled'}:
         raise DataAPIActorNotAuthorized('Accounting project access denied')
     if response.status_code in {404,409,422}:
         raise DataAPIRequestRejected(response.status_code,'accounting_project_request_rejected')
@@ -1171,9 +1191,26 @@ def _project_response(method, path, actor_eid, model, body=None):
     except ValueError as exc:
         raise DataAPIInvalidResponse('Invalid Accounting projects response') from exc
 
-def get_accounting_projects(*,actor_eid):
+def get_accounting_projects(*, actor_eid, actor_oid):
     from .accounting_projects_contract import ProjectList
-    return _project_response('GET','/v1/project-setups/accounting/projects',actor_eid,ProjectList).model_dump(mode='json')
+    try:
+        response = _portal_read('/v1/bid-log/accounting/projects',
+            legacy_path='/v1/project-setups/accounting/projects',
+            actor_eid=actor_eid, actor_oid=actor_oid)
+    except httpx.RequestError as exc:
+        raise DataAPIUnavailable('Accounting projects unavailable') from exc
+    if response.status_code == 403 and _response_detail(response) == 'project_setup_forbidden':
+        raise DataAPIActorNotAuthorized('Accounting project access denied')
+    if response.status_code in {404, 409, 422}:
+        raise DataAPIRequestRejected(response.status_code, 'accounting_project_request_rejected')
+    _raise_common_failure(response, operation='Accounting projects')
+    if response.status_code != 200:
+        raise DataAPIUnavailable('Accounting projects unavailable')
+    try:
+        return ProjectList.model_validate(_parse_json_object(response, operation='Accounting projects')).model_dump(mode='json')
+    except ValueError as exc:
+        raise DataAPIInvalidResponse('Invalid Accounting projects response') from exc
+
 
 def save_accounting_retention_review(*,actor_eid,job_id,body):
     from .accounting_projects_contract import SaveReceipt
@@ -1183,8 +1220,18 @@ def save_accounting_retention_review(*,actor_eid,job_id,body):
     return result.model_dump(mode='json')
 
 
-def get_accounting_contracts(*, actor_eid: int) -> dict:
+def get_accounting_contracts(*, actor_eid: int, include_award_clients=False, include_client_edits=False) -> dict:
     from .accounting_contracts_contract import ContractsList
+    if include_client_edits and not include_award_clients:
+        raise DataAPIInvalidResponse('Client edits require award contract scope.')
+    if include_award_clients:
+        path = '/v1/project-setups/accounting/contracts?includeAwardClients=true'
+        if include_client_edits:
+            path += '&includeClientEdits=true'
+        result = _project_response('GET', path, actor_eid, ContractsList)
+        if result.awardClientsIncluded is not True or result.clientEditsIncluded != include_client_edits:
+            raise DataAPIInvalidResponse('Unexpected award contract capabilities.')
+        return result.model_dump(mode='json')
 
     try:
         response = _get_http_client().get(
@@ -1208,4 +1255,107 @@ def get_accounting_contracts(*, actor_eid: int) -> dict:
         )
     except ValueError as exc:
         raise DataAPIInvalidResponse("Invalid Accounting contracts response.") from exc
+    if result.awardClientsIncluded or result.clientEditsIncluded:
+        raise DataAPIInvalidResponse('Unexpected award contract capabilities.')
     return result.model_dump(mode="json")
+
+
+def get_numbering_control(*, actor_eid):
+    from .project_numbering_contract import NumberingControl
+    if type(actor_eid) is not int or actor_eid != 2021:
+        raise DataAPIActorNotAuthorized('N6 pilot actor required')
+    return _project_response('GET','/v1/project-setups/accounting/numbering-control',actor_eid,NumberingControl).model_dump(mode='json')
+
+
+def request_numbering(*, actor_eid, body):
+    from .project_numbering_contract import NumberingRequest
+    from .project_numbering_status import NumberingStatus
+    if type(actor_eid) is not int or actor_eid != 2021 or type(body) is not NumberingRequest:
+        raise DataAPIActorNotAuthorized('N6 pilot actor required')
+    try:
+        response = _get_http_client().post('/v1/project-setups/accounting/numbering-requests',
+            headers=_request_headers(include_service_auth=True,actor_eid=actor_eid),json=body.model_dump(mode='json'))
+    except httpx.RequestError as exc:
+        raise DataAPIUnavailable('Numbering request status unknown; read original receipt') from exc
+    if response.status_code in (409,422):
+        raise DataAPIRequestRejected(response.status_code,'numbering_review_required')
+    if response.status_code == 403:
+        raise DataAPIActorNotAuthorized('Numbering access denied')
+    _raise_common_failure(response,operation='Accounting numbering reservation')
+    if response.status_code != 202:
+        raise DataAPIUnavailable('Numbering request status unknown')
+    try:
+        model = NumberingStatus.model_validate(_parse_json_object(response,operation='Accounting numbering reservation'))
+        if model.state=='ABSENT' or (model.setupId,model.operationId,model.jobNumber,model.draftRevision)!=(body.setupId,body.operationId,body.jobNumber,body.expectedRevision):
+            raise ValueError('receipt identity')
+        return model.model_dump(mode='json')
+    except ValueError as exc:
+        raise DataAPIInvalidResponse('Numbering request receipt mismatch') from exc
+
+
+def get_numbering_project_summary(*, actor_eid: int, actor_oid: str) -> dict:
+    from .accounting_numbering_summary_contract import NumberingProjectSummary
+    from .project_numbering_status import PILOT
+    if type(actor_eid) is not int or actor_eid!=2021:
+        raise DataAPIActorNotAuthorized('N6 pilot actor required')
+    try:
+        response=_portal_read('/v1/bid-log/accounting/numbering-project-summary',actor_eid=actor_eid,actor_oid=actor_oid)
+    except httpx.RequestError as exc:
+        raise DataAPIUnavailable('Project summary unavailable') from exc
+    if response.status_code==403 and _response_detail(response) in ('project_setup_forbidden','portal_accounting_forbidden'):
+        raise DataAPIActorNotAuthorized('Project summary forbidden')
+    _raise_common_failure(response,operation='Accounting project summary')
+    if response.status_code!=200:
+        raise DataAPIUnavailable('Project summary unavailable')
+    try:
+        model=NumberingProjectSummary.model_validate(_parse_json_object(response,operation='Accounting project summary'))
+        if model.setupId!=PILOT or model.cognitoEntryId!=1202:
+            raise ValueError('scope')
+        return model.model_dump(mode='json')
+    except ValueError as exc:
+        raise DataAPIInvalidResponse('Invalid project summary') from exc
+
+
+def submit_contract_review(*, actor_eid, contract_id, body):
+    from .accounting_contract_review import SupplierContractReviewReceipt
+
+    receipt = _project_response(
+        'POST', f'/v1/project-setups/accounting/contracts/{contract_id}/review',
+        actor_eid, SupplierContractReviewReceipt, body.model_dump(mode='json', exclude_unset=True),
+    )
+    if (receipt.contractId != contract_id or receipt.requestId != body.requestId
+            or receipt.revision != body.expectedRevision + 1):
+        raise DataAPIInvalidResponse('Accounting review receipt does not match the request')
+    return receipt.model_dump(mode='json')
+
+
+def submit_client_contract_edit(*, actor_eid, contract_id, body):
+    from .accounting_client_contract_edit import ClientContractEditReceipt
+
+    receipt = _project_response(
+        'POST', f'/v1/project-setups/accounting/contracts/{contract_id}/client-edit',
+        actor_eid, ClientContractEditReceipt, body.model_dump(mode='json', exclude_unset=True),
+    )
+    if (receipt.contractId != contract_id or receipt.requestId != body.requestId
+            or receipt.revision != body.expectedRevision + 1):
+        raise DataAPIInvalidResponse('Client contract receipt does not match the request')
+    return receipt.model_dump(mode='json')
+
+
+def get_contract_review_attention(*, actor_eid):
+    from .accounting_contract_attention import ContractReviewAttention
+
+    return _project_response('GET', '/v1/project-setups/accounting/contracts/review-attention',
+                             actor_eid, ContractReviewAttention).model_dump(mode='json')
+
+
+def get_supplier_contract_documents(*, actor_eid, contract_id, expected_revision):
+    from .accounting_contract_documents import SupplierContractDocuments
+
+    receipt = _project_response(
+        'GET', f'/v1/project-setups/accounting/contracts/{contract_id}/documents?expectedRevision={expected_revision}',
+        actor_eid, SupplierContractDocuments,
+    )
+    if receipt.contractId != contract_id or receipt.revision != expected_revision:
+        raise DataAPIInvalidResponse('Contract or revision differs from the document request')
+    return receipt.model_dump(mode='json')

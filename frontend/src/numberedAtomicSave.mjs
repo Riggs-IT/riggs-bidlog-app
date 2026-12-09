@@ -30,7 +30,8 @@ export function acceptAtomicReceipt(detail,command,r){
   const c=r.coreChangedFields,s=r.supplementalChangedFields;
   for(const [list,delta] of [[c,command.coreChanges??{}],[s,command.supplementalChanges??{}]])require(Array.isArray(list)&&new Set(list).size===list.length&&list.every(k=>typeof k==='string'&&Object.hasOwn(delta,k)));
   const coreQueued=c.some(k=>!['plannedStartDate','plannedEndDate','scheduleNotes'].includes(k)),queued=coreQueued||s.length>0,changed=c.length+s.length>0;
-  require(r.result===(changed?'SQL_SAVED':'SQL_NO_CHANGE')&&(queued?outbox(r.cognitoOutboxId):r.cognitoOutboxId===null)&&(coreQueued?outbox(r.sharePointOutboxId):r.sharePointOutboxId===null)&&(!queued||r.cognitoOutboxId!==r.sharePointOutboxId));
+  const sharepointQueued=coreQueued||s.some(k=>'bond comments scope ownerName ownerStreetAddress ownerCityStateZip ownerEmail gcPmOffice gcPmMobile gcPmEmail'.split(' ').includes(k));
+  require(r.result===(changed?'SQL_SAVED':'SQL_NO_CHANGE')&&(queued?outbox(r.cognitoOutboxId):r.cognitoOutboxId===null)&&(sharepointQueued?outbox(r.sharePointOutboxId):r.sharePointOutboxId===null)&&(!queued||r.cognitoOutboxId!==r.sharePointOutboxId));
   // Validate both requested deltas and every unchanged authoritative value
   // using the established narrow receipt validators; no fabricated provider version.
   let next=acceptNumberedCore(detail,{...command,changes:command.coreChanges??{}},{...r,status:'ok',action:c.length?'core_updated':'core_no_change',coreAuthority:core,changedFields:c,queuedSync:coreQueued?['COGNITO','SHAREPOINT']:[]});

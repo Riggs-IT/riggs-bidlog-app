@@ -1,39 +1,85 @@
 import { useEffect, useRef, useState } from "react";
 import "./ProjectNumbering.css";
+import {AccountingReport} from "./AccountingReport.jsx";
+import {RefreshButton} from "../ViewControls.jsx";
 import { sqlReviewClear } from "./projectNumberingReview.mjs";
+import { NumberingProjectSummary, NumberingProjectContacts } from "./NumberingProjectSummary.jsx";
 import {validateNumberingStatus, numberingStateLabel} from "./projectNumberingStatus.mjs";
+import {validateControl,canAssign,commandBody,receiptMatches,pendingKey,validatePending} from "./projectNumberingCommand.mjs";
 
-export default function ProjectNumbering({enabled}) {
+export default function ProjectNumbering({title,onClose,enabled,assignmentEnabled=false,onBusy=()=>{}}) {
   const [review, setReview] = useState(null);
   const [journal, setJournal] = useState(null);
   const [journalError, setJournalError] = useState("");
   const [number, setNumber] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [control,setControl]=useState(null);
+  const [pending,setPending]=useState(null);
+  const [sending,setSending]=useState(false);
+  const [commandError,setCommandError]=useState("");
+  const [storageReady,setStorageReady]=useState(false);
+  const inFlight=useRef(false);
   const current = useRef(null);
+  const summaryRequest = useRef(null);
+  const [summary,setSummary]=useState(null);
+  const [summaryError,setSummaryError]=useState('');
+  const [summaryLoading,setSummaryLoading]=useState(false);
+  async function loadSummary(){
+    if(!enabled)return;
+    summaryRequest.current?.abort();
+    const controller=new AbortController();summaryRequest.current=controller;
+    setSummary(null);setSummaryError('');setSummaryLoading(true);
+    try{
+      const response=await fetch('/api/accounting/project-numbering/summary',{signal:controller.signal,credentials:'same-origin',cache:'no-store'});
+      if(!response.ok)throw new Error('Project details could not be loaded. Refresh to retry.');
+      const result=await response.json();
+      if(!controller.signal.aborted)setSummary(result);
+    }catch(e){if(!controller.signal.aborted)setSummaryError('Project details could not be loaded. Refresh to retry.');}
+    finally{if(!controller.signal.aborted)setSummaryLoading(false);}
+  }
+  useEffect(()=>{
+    if(!assignmentEnabled)return;
+    try {
+      const raw=sessionStorage.getItem(pendingKey);
+      if(raw){const saved=validatePending(JSON.parse(raw));setPending(saved);setNumber(saved.jobNumber);}
+      setStorageReady(true);
+    }catch {setCommandError("An earlier numbering request needs review. Assignment is unavailable in this session.");}
+  },[assignmentEnabled]);
   async function load(proposed = "") {
     if (!enabled) return;
     current.current?.abort();
     const controller = new AbortController();
     current.current = controller;
-    setReview(null); setJournal(null); setJournalError(""); setError(""); setLoading(true);
+    setReview(null); setJournal(null); setControl(null); setJournalError(""); setError(""); setLoading(true);
     try {
       const qs = proposed ? "?" + new URLSearchParams({ proposedJobNumber: proposed }) : "";
       const opts = {signal: controller.signal, credentials: "same-origin", cache: "no-store"};
-      const [statusResult, reviewResult] = await Promise.allSettled([
+      const [statusResult, reviewResult, controlResult] = await Promise.allSettled([
         fetch("/api/accounting/project-numbering/status",opts),
-        fetch("/api/accounting/project-numbering/review" + qs, opts)
+        fetch("/api/accounting/project-numbering/review" + qs, opts),
+        assignmentEnabled ? fetch("/api/accounting/project-numbering/control",opts) : Promise.resolve(null)
       ]);
       if(controller.signal.aborted)return;
-      if([statusResult,reviewResult].some(r=>r.status==="fulfilled"&&r.value.status===401)){
+      if([statusResult,reviewResult,controlResult].some(r=>r.status==="fulfilled"&&r.value?.status===401)){
         window.location.replace("/accounting?auth_error=application_updated");return;
       }
       try {
         if(statusResult.status!=="fulfilled"||!statusResult.value.ok)throw new Error("Numbering journal unavailable.");
         const status = validateNumberingStatus(await statusResult.value.json());
-        if(!controller.signal.aborted)setJournal(status);
+        if(!controller.signal.aborted){setJournal(status);
+          if(assignmentEnabled&&status.state!=="ABSENT"){
+            const raw=sessionStorage.getItem(pendingKey);
+            if(raw&&receiptMatches(status,validatePending(JSON.parse(raw)))){sessionStorage.removeItem(pendingKey);setPending(null);}
+          }
+        }
       } catch(e) {
         if(!controller.signal.aborted)setJournalError(e.message||"Numbering journal unavailable.");
+      }
+      if(assignmentEnabled){
+        if(controlResult.status!=="fulfilled"||!controlResult.value?.ok)throw new Error("Numbering control unavailable; assignment remains disabled.");
+        const value=validateControl(await controlResult.value.json());
+        if(!controller.signal.aborted)setControl(value);
       }
       if(reviewResult.status!=="fulfilled"||!reviewResult.value.ok)throw new Error(reviewResult.value?.status===422?"Check the job number format.":"Numbering review unavailable.");
       const result=await reviewResult.value.json();
@@ -43,35 +89,50 @@ export default function ProjectNumbering({enabled}) {
       if (!controller.signal.aborted) setError(e.message || "Numbering review unavailable.");
     } finally { if (!controller.signal.aborted) setLoading(false); }
   }
-  useEffect(() => { if (enabled) void load(); return () => current.current?.abort(); }, [enabled]);
-  if (!enabled) return <section className="workspace-card numbering-card"><h1>Project Numbering</h1><p>Numbering review is limited to the authorized pilot. Assignment is not enabled yet.</p></section>;
+  useEffect(() => { if (enabled) void load(); return () => current.current?.abort(); }, [enabled,assignmentEnabled]);
+  useEffect(()=>{if(enabled)void loadSummary();return()=>summaryRequest.current?.abort();},[enabled]);
+  async function assign(){
+    if(!assignmentEnabled||inFlight.current||loading||!storageReady||!canAssign(control,journal,review?.items?.[0],number))return;
+    if(!window.confirm(`Reserve Job Number ${number} for this existing test project?`))return;
+    inFlight.current=true;setSending(true);onBusy(true);setCommandError("");
+    try{
+      // Persist the exact request before sending. An unknown result is never
+      // an invitation to generate another operation ID or automatically retry.
+      const raw=sessionStorage.getItem(pendingKey);
+      const existing=raw?validatePending(JSON.parse(raw)):null;
+      const body=commandBody(review.items[0],number,existing,existing?null:crypto.randomUUID());
+      sessionStorage.setItem(pendingKey,JSON.stringify(body));setPending(body);
+      const result=await fetch("/api/accounting/project-numbering/requests",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","X-Riggs-Accounting-Write":"1"},body:JSON.stringify(body)});
+      if(result.status!==202)throw new Error("Numbering not confirmed. Refresh the durable status before retrying the same request.");
+      const receipt=validateNumberingStatus(await result.json());
+      if(!receiptMatches(receipt,body))throw new Error("Numbering receipt mismatch. Review required.");
+      sessionStorage.removeItem(pendingKey);setPending(null);setJournal(receipt);setControl(null);setReview(null);
+    }catch(e){setCommandError(e.message||"Numbering status unknown. Refresh before any retry.");setControl(null);}
+    finally{inFlight.current=false;setSending(false);onBusy(false);}
+  }
+  if (!enabled) return <AccountingReport eyebrow="ACCOUNTING / PROJECTS" title={title} subtitle="Awaiting Job Number" backLabel="Back to Projects" onClose={onClose}><p>Numbering review is limited to the authorized pilot. Assignment is not enabled yet.</p></AccountingReport>;
   const row = journal?.state === "ABSENT" ? review?.items?.[0] : null;
-  const ready = sqlReviewClear(row) && (!row?.proposedNumber || row.numberConflicts === 0);
-  return <div className="numbering-workspace">
-    <div className="page-heading"><div><div className="eyebrow">ACCOUNTING</div><h1>Project Numbering</h1><p>Check the project information and proposed Job Number. Assignment is not available yet.</p></div><button type="button" className="secondary-button" onClick={() => load()} disabled={loading}>Refresh</button></div>
-    {loading && <p role="status">Checking project information…</p>}
-    {error && <section role="alert" className="alert error-alert">{error}</section>}
-    {journalError && <section role="alert" className="alert error-alert">{journalError} Assignment remains disabled.</section>}
-    {journal && journal.state!=="ABSENT" && <section className="workspace-card numbering-card" aria-label="Numbering operation status">
-      <div className="card-heading"><div><span className="card-eyebrow">NUMBERING OPERATION</span><h2>{numberingStateLabel(journal.state)}</h2><p>Job Number: {journal.jobNumber}</p></div></div>
-      <dl className="numbering-metrics"><div><dt>Reference</dt><dd>{journal.operationId}</dd></div><div><dt>Saved setup version</dt><dd>{journal.draftRevision}</dd></div><div><dt>Linked project record</dt><dd>{journal.jobListId??"Not established"}</dd></div></dl>
-      <p className="numbering-note">{journal.state==="PROMOTED"?"Project linked. Folder, documents and other project updates are checked separately.":"Refresh to read the durable operation. Do not submit another number or repeat an uncertain provider request."}</p>
-    </section>}
-    {journal?.state==="ABSENT" && review && !row && <section className="workspace-card">No projects awaiting numbering in the authorized pilot.</section>}
-    {row && <article className="workspace-card numbering-card">
-      <label className="numbering-project-select">Project awaiting numbering
-        <select value={row.setupId} disabled aria-label="Project awaiting numbering (one authorized pilot)">
-          <option value={row.setupId}>{row.setupNameAtCreation} · Bid {row.originalBidLogId}</option>
-        </select>
-      </label>
-      <div className="card-heading"><div><span className="card-eyebrow">AWAITING JOB NUMBER</span><h2>{row.setupNameAtCreation}</h2><p>Setup name at creation · Bid {row.originalBidLogId} · Form19 {row.cognitoEntryId}</p></div><span className={ready ? "numbering-pass" : "numbering-hold"}>{ready ? "Ready for number review" : "Review required"}</span></div>
-      <dl className="numbering-metrics"><div><dt>Metric ID</dt><dd>{row.metricId ?? "—"}</dd></div><div><dt>Current SF</dt><dd>{row.currentSF ?? "—"}</dd></div><div><dt>Current CY</dt><dd>{row.currentCY ?? "—"}</dd></div><div><dt>Current panels</dt><dd>{row.currentPanels ?? "—"}</dd></div><div><dt>Last verified project version</dt><dd>{row.latestVerifiedVersion ?? "—"}</dd></div></dl>
-      <dl className="numbering-checks">{[["Creation identity",row.verifiedCreation],["Award metrics",row.metricsReady],["Group binding",row.verifiedGroup],["Folder binding",row.verifiedFolder],["Editor clear",row.editorOpen],["Service receipts clear",row.unresolvedServices===0],["PDF delivery",row.pendingDeliveries===0],["No numbered identity yet",row.existingEntryRows===0 && row.existingAwardLinks===0]].map(([name,ok])=><div key={name}><dt>{name}</dt><dd className={ok?"numbering-pass":"numbering-hold"}>{ok?"Verified":"Review"}</dd></div>)}</dl>
-      <p>{row.verifiedDeliveries} of {row.verifiedDocuments} stored PDFs associated with Cognito. Existing Contracts flow delivery is not certified by this count.</p>
-      <form className="numbering-number" onSubmit={event=>{event.preventDefault();void load(number);}}><label>Proposed job number<input value={number} maxLength={50} required onChange={e=>setNumber(e.target.value)} /></label><button className="secondary-button" type="submit" disabled={loading||!number.trim()||number.trim()!==number}>Check number</button></form>
-      {row.proposedNumber && row.proposedNumber===number && <p role="status">{row.numberConflicts ? "Existing Riggs identity conflicts: "+row.numberConflicts : "No existing Riggs identity conflicts found."} Foundation matches: {row.foundationMatches}. This is not a reservation or permission to assign.</p>}
-      <p className="numbering-note">Number assignment is not available yet. Existing project documents and services must be preserved when numbering is enabled.</p>
-      <button className="primary-button" type="button" disabled>Assign Job Number (not enabled)</button>
-    </article>}
-  </div>;
+  const checkedCurrentNumber = !!row?.proposedNumber && row.proposedNumber === number;
+  const ready = sqlReviewClear(row) && (!checkedCurrentNumber || (row.numberConflicts === 0 && row.foundationMatches === 0));
+  const assignReady=assignmentEnabled&&storageReady&&!sending&&!loading&&canAssign(control,journal,row,number)&&(!pending||(pending.jobNumber===number&&pending.expectedRevision===row?.draftRevision));
+  return <AccountingReport eyebrow="ACCOUNTING / PROJECTS" title={title} subtitle="Awaiting Job Number" backLabel="Back to Projects" onClose={onClose} saving={sending} headerActions={<RefreshButton label="Refresh project details" busy={loading||summaryLoading} disabled={sending} onClick={()=>{void load(pending?.jobNumber??number);void loadSummary();}}/>}><div className="numbering-workspace">
+    <div className="numbering-heading"><span className={ready?"numbering-pass":"numbering-note"} role="status">{loading?"Checking job number…":row?(ready?"Ready for number review":"Project setup needs attention before assignment"):"Job number review"}</span></div>
+    {commandError&&<p role="alert" className="alert error-alert">{commandError}</p>}
+    {pending&&journal?.state==="ABSENT"&&<p role="status">An earlier request for {pending.jobNumber} is retained. Check its status before retrying that number.</p>}
+    {error&&<p role="alert" className="alert error-alert">{error}</p>}
+    {journalError&&<p role="alert" className="alert error-alert">{journalError} Assignment remains disabled.</p>}
+    {journal&&journal.state!=="ABSENT"&&<section className="completed-closeout-section numbering-card"><h3>{numberingStateLabel(journal.state)}</h3><p>Job Number: <strong>{journal.jobNumber}</strong></p><p className="numbering-note">{journal.state==="PROMOTED"?"Project linked. Remaining project updates are checked separately.":"Refresh for the latest status. Do not submit another number while this request is being processed."}</p></section>}
+    {journal?.state==="ABSENT"&&review&&!row&&<p>No projects awaiting numbering in the authorized scope.</p>}
+    {row&&<>
+      <NumberingProjectSummary row={row} summary={summary} summaryError={summaryError} summaryLoading={summaryLoading}/>
+      <section className="accounting-number-action" aria-label="Assign Job Number">
+        <div className="completed-section-heading"><h3>Assign Job Number</h3></div>
+        <form className="numbering-number" onSubmit={event=>{event.preventDefault();void load(number);}}><label>Proposed job number<input value={number} maxLength={50} required disabled={sending||!!pending} onChange={e=>setNumber(e.target.value)}/></label><button className="secondary-button" type="submit" disabled={loading||sending||!number.trim()||number.trim()!==number}>Check number</button></form>
+        {checkedCurrentNumber&&<p role="status" className={row.numberConflicts||row.foundationMatches?"numbering-hold":"numbering-pass"}>{row.numberConflicts||row.foundationMatches?"This number requires review. An existing Riggs or Foundation record matches it.":"No existing Riggs or Foundation number conflicts found."}</p>}
+        {!ready&&<p className="numbering-note">Contact the project team if the project is not ready for assignment.</p>}
+        {assignmentEnabled?<><button className="primary-button" type="button" disabled={!assignReady} onClick={assign}>{sending?"Submitting…":pending?"Retry same numbering request":"Assign Job Number"}</button>{control?.mode&&control.mode!=="APP"&&<p className="numbering-note">Number assignment is currently unavailable.</p>}</>:<p className="numbering-note">Number assignment is not enabled yet. Checking a number does not reserve it.</p>}
+      </section>
+      <NumberingProjectContacts row={row} summary={summary}/>
+    </>}
+  </div></AccountingReport>;
 }

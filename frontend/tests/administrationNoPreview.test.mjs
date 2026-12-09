@@ -25,7 +25,9 @@ test('the actual tab and endpoints require exact pinned two-person identity', ()
   const main = source('../../backend/app/main.py');
   const auth = source('../../backend/app/auth.py');
   assert.match(app, /const canViewAdministration = user\?\.canViewAdministration === true/);
-  assert.match(app, /\{canViewAdministration && \(/);
+  assert.match(app, /canViewAdministration=\{canViewAdministration\}/);
+  const menu = source('../src/RiggsApplicationMenu.jsx');
+  assert.match(menu, /canViewAdministration === true && currentModule !== "administration" && <a href="\/administration"/);
   assert.match(app, /activePage === 'administration'\s*&& canViewAdministration/);
   assert.match(main, /Depends\(require_administration_owner\)/);
   assert.match(auth, /settings\.auth_mode != "entra"/);

@@ -7,6 +7,7 @@ import UnnumberedProjectEditor from './UnnumberedProjectEditor.jsx';
 import {Field as JisField} from './ProjectEditorField.jsx';
 import {atomicEnabled} from './numberedAtomicSave.mjs';
 import useNumberedProjectJis from './useNumberedProjectJis.js';
+import {useSupplierDocuments,SupplierDocumentCell} from './PendingSupplierDocuments.jsx';
 import {referenceValue} from './unnumberedProjectEditor.mjs';
 import {beginProjectBuildings} from './projectEditorLayout.mjs';
 import {saveProjectEditLanes} from './projectEditorSave.mjs';
@@ -182,6 +183,8 @@ function NumberedProjectEditDrawer({
   const [combinedNotice,setCombinedNotice]=useState(null);
   const combinedSavingRef = useRef(false);
   const jis=useNumberedProjectJis(jobListId,canEdit,()=>onSaved?.());
+  const [numberedDocumentBusy,setNumberedDocumentBusy]=useState(false);
+  const numberedDocuments=useSupplierDocuments(Number(jobListId),jis.detail?.supplierDocuments,jis.detail?.entryVersion,setNumberedDocumentBusy);
   const coreOwned=usesCoreDelta(jis.detail);
   const nativeOwned=atomicEnabled(jis.detail)&&['NOT_LOADED','LOADED'].includes(jis.detail?.providerDetails);
   const nativeNeedsLegacy=nativeOwned&&jis.detail.providerDetails==='NOT_LOADED';
@@ -196,7 +199,7 @@ function NumberedProjectEditDrawer({
   const [refreshingProject,setRefreshingProject]=useState(false);
   const refreshInFlight=useRef(false);
   const [refreshCycle,setRefreshCycle]=useState(0);
-  const saving = refreshingProject || state.saving || metricsState.saving || combinedSaving || jis.busy || externalSaving || additionalSaving || teamSaving;
+  const saving = numberedDocumentBusy || refreshingProject || state.saving || metricsState.saving || combinedSaving || jis.busy || externalSaving || additionalSaving || teamSaving;
   const anyDirty = hasUnsavedChanges || metricsDirty || jis.dirty;
   const anyNeedsReview = needsReview || metricsState.unresolved || metricsState.conflict || jis.review;
   const [cognitoPayload, setCognitoPayload] = useState(null);
@@ -709,7 +712,7 @@ function NumberedProjectEditDrawer({
                 reference={<>
 {referenceRefreshing && <p className="project-reference-refresh-note" role="status">Refreshing details…</p>}
                 {jis.detail?<>
-                  <ActiveProjectReferenceSections fields={jis.detail.fields} renderField={(key,compact=false)=>jf(key,null,compact)}/>
+                  <ActiveProjectReferenceSections fields={jis.detail.fields} renderField={(key,compact=false)=>key.endsWith('Files')&&numberedDocuments.available?<SupplierDocumentCell key={key} setupId={Number(jobListId)} category={key} model={numberedDocuments} blocked={!canEdit||saving||anyDirty||anyNeedsReview||additionalDirty||externalDirty||jis.loading} legacyMetadata={jisFields.get(key)?.value}/>:jf(key,null,compact)}/>
                   <ActiveProjectSection sectionId="services" kicker="INFORMATION" title="Project Information" className="bid-edit-section" initiallyOpen><ProjectServiceBindings detail={jis.detail}/></ActiveProjectSection>
                 </>:<ActiveProjectCognitoSections compact payload={cognitoPayload}
                   loading={cognitoLoading} error={cognitoError}

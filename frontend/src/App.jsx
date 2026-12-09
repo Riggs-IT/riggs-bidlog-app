@@ -1491,7 +1491,7 @@ function SignInView({
 
             <a
               className="auth-microsoft-button"
-              href="/api/auth/login"
+              href={window.location.pathname === "/administration" ? "/api/auth/login?return_to=%2Fadministration" : "/api/auth/login"}
             >
               <span className="auth-microsoft-button-main">
                 <MicrosoftMark />
@@ -1561,7 +1561,7 @@ export default function App() {
   const [
     activePage,
     setActivePage,
-  ] = useState('projected');
+  ] = useState(() => window.location.pathname === '/administration' ? 'administration' : 'projected');
   const [projectSetupIntent, setProjectSetupIntent] = useState(null);
   const [queuedSetupSourceId, setQueuedSetupSourceId] = useState(null);
   const [queuedSetupIssue, setQueuedSetupIssue] = useState(null);
@@ -2385,6 +2385,11 @@ export default function App() {
 
   // Server-created, exact-owner capability; never derive this from ADMIN.
   const canViewAdministration = user?.canViewAdministration === true;
+  useEffect(() => {
+    if (user && activePage !== 'administration' && window.location.pathname === '/administration') {
+      window.history.replaceState(window.history.state, '', '/');
+    }
+  }, [user, activePage]);
 
 
   function handleReadSessionError(error) {
@@ -5570,8 +5575,9 @@ export default function App() {
         <div className="brand-area">
           <div className="brand">
             <RiggsApplicationMenu
-              currentModule="bid-log"
+              currentModule={activePage === 'administration' && canViewAdministration ? 'administration' : 'bid-log'}
               canViewBidLog={true}
+              canViewAdministration={canViewAdministration}
             />
 
             <div className="brand-copy">
@@ -5645,15 +5651,7 @@ export default function App() {
                 Completed Billings
               </button>
             )}
-            {canViewAdministration && (
-              <button
-                type="button"
-                className={activePage === 'administration' ? 'active' : ''}
-                onClick={() => setActivePage('administration')}
-              >
-                Administration
-              </button>
-            )}
+
           </nav>
         </div>
 

@@ -1,4 +1,9 @@
-import AccountingContracts from "./AccountingContracts.jsx";
+import {accountingSectionAllowed} from '../portalNavigation.mjs';
+import {useContractAttention} from "./ContractDocuments.jsx";
+import {ARIZONA_TIME_ZONE,formatBusinessDate as formatTicketDate,formatArizonaTimestamp as formatDateTime,parseUtcInstant} from "../dateDisplay.mjs";
+import AccountingContracts, {useAccountingContracts} from "./AccountingContracts.jsx";
+import FloatingEditorShell from "../FloatingEditorShell.jsx";
+import {RefreshButton} from "../ViewControls.jsx";
 import { useEffect, useRef, useState } from "react";
 import AccountingProjects, {useAccountingProjects, AccountingNotificationBell} from "./AccountingProjects.jsx";
 import RiggsApplicationMenu from "../RiggsApplicationMenu.jsx";
@@ -15,7 +20,7 @@ const USAGE_HEARTBEAT_INTERVAL_MS = 30 * 1000;
 const USAGE_RECENT_ACTIVITY_WINDOW_MS = 90 * 1000;
 const INACTIVITY_CHECK_INTERVAL_MS = 15 * 1000;
 
-const ARIZONA_TIME_ZONE = "America/Phoenix";
+
 
 const TICKET_STATUS_OPTIONS = [
   { value: "", label: "All statuses" },
@@ -249,19 +254,6 @@ function friendlyError(detail) {
   return messages[detail] || detail || "An unexpected application error occurred.";
 }
 
-function formatTicketDate(value) {
-  if (!value) return "—";
-
-  const [year, month, day] = String(value).split("-").map(Number);
-  if (!year || !month || !day) return String(value);
-
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(year, month - 1, day));
-}
-
 function formatScheduleBusinessDate(value, { endDate = false } = {}) {
   if (!value) return "—";
 
@@ -289,33 +281,7 @@ function formatScheduleBusinessDate(value, { endDate = false } = {}) {
     day = nextDate.getUTCDate();
   }
 
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(Date.UTC(year, month - 1, day)));
-}
-
-function formatDateTime(value) {
-  if (!value) return "—";
-
-  const raw = String(value).trim();
-  const hasExplicitTimeZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw);
-  const normalized = hasExplicitTimeZone
-    ? raw
-    : `${raw.replace(" ", "T")}Z`;
-
-  const date = new Date(normalized);
-  if (Number.isNaN(date.getTime())) return String(value);
-
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: ARIZONA_TIME_ZONE,
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
+  return formatTicketDate(`${String(year).padStart(4,'0')}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`);
 }
 
 function formatCurrency(value) {
@@ -644,6 +610,14 @@ function compareTicketSortValues(aValue, bValue, type, direction) {
     return (safeA - safeB) * multiplier;
   }
 
+  if (type === "utcInstant") {
+    const aTime = parseUtcInstant(aValue)?.valueOf();
+    const bTime = parseUtcInstant(bValue)?.valueOf();
+    if (aTime != null && bTime != null) return (aTime - bTime) * multiplier;
+    if (aTime != null) return -1;
+    if (bTime != null) return 1;
+    return 0;
+  }
   if (type === "date") {
     const aTime = new Date(aValue).getTime();
     const bTime = new Date(bValue).getTime();
@@ -699,10 +673,10 @@ const TICKET_SORT_TYPES = {
   onSiteContact: "text",
   supplier: "text",
   status: "text",
-  updatedAtUtc: "date",
+  updatedAtUtc: "utcInstant",
 };
 
-function TicketTable({ tickets, loading, canEdit, onEdit }) {
+function TicketTable({ tickets, loading, error, canEdit, onEdit }) {
   const [sortState, setSortState] = useState({
     key: "ticketTrackingId",
     direction: "desc",
@@ -744,6 +718,10 @@ function TicketTable({ tickets, loading, canEdit, onEdit }) {
     );
   }
 
+  if (error) {
+    return <div className="ticket-state"><strong>Ticket data unavailable</strong><span>The queue could not be read. Retry the data connection above.</span></div>;
+  }
+
   if (tickets.length === 0) {
     return (
       <div className="ticket-state">
@@ -754,8 +732,8 @@ function TicketTable({ tickets, loading, canEdit, onEdit }) {
   }
 
   return (
-    <div className="ticket-table-wrap">
-      <table className="ticket-table">
+    <div className="bid-log-table-wrap ticket-table-wrap">
+      <table className="bid-log-table ticket-table">
         <thead>
           <tr>
             <TicketSortHeader label="Ticket" sortKey="ticketTrackingId" sortState={sortState} onSort={handleSort} firstDirection="desc" />
@@ -781,6 +759,7 @@ function TicketTable({ tickets, loading, canEdit, onEdit }) {
             <tr
               key={ticket.ticketTrackingId}
               className={[
+                "bid-log-data-row",
                 "ticket-data-row",
                 "editable-row",
                 ticket.isVoided ? "voided-row" : "",
@@ -1027,21 +1006,7 @@ function ManualTicketEditor({ onClose, onCreated }) {
   }
 
   return (
-    <div className="ticket-editor-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget && !saving) onClose();
-    }}>
-      <aside className="ticket-editor manual-ticket-editor" role="dialog" aria-modal="true" aria-labelledby="manual-ticket-editor-title">
-        <header className="ticket-editor-header">
-          <div>
-            <span className="card-eyebrow">PROCESS EXCEPTION</span>
-            <h2 id="manual-ticket-editor-title">Add no-order ticket</h2>
-            <p>Create a ticket confirmation when the field bypassed the Ordering Center.</p>
-          </div>
-
-          <button type="button" className="editor-close-button" onClick={onClose} disabled={saving} aria-label="Close manual ticket editor">×</button>
-        </header>
-
-        <div className="ticket-editor-body">
+    <FloatingEditorShell eyebrow="PROCESS EXCEPTION" title="Add no-order ticket" subtitle="Create a ticket confirmation when the field bypassed the Ordering Center." backLabel="Back to Ticket Confirmation" onClose={onClose} saving={saving} className="bid-log-edit-drawer" scrollSurface>
           <div className="manual-ticket-warning">
             <strong>No Ordering Center order</strong>
             <span>This will be highlighted in Accounting so the process exception can be identified and followed up.</span>
@@ -1171,9 +1136,7 @@ function ManualTicketEditor({ onClose, onCreated }) {
               <button type="submit" className="primary-button" disabled={uncertain || saving || jobLookupState !== "ready"}>{saving ? "Creating…" : "Create no-order ticket"}</button>
             </div>
           </form>
-        </div>
-      </aside>
-    </div>
+    </FloatingEditorShell>
   );
 }
 
@@ -1305,29 +1268,7 @@ function TicketEditor({ ticket, onClose, onSaved, canEdit }) {
   }
 
   return (
-    <div className="ticket-editor-backdrop" role="presentation" onMouseDown={(event) => {
-      if (event.target === event.currentTarget && !saving) onClose();
-    }}>
-      <aside className="ticket-editor" role="dialog" aria-modal="true" aria-labelledby="ticket-editor-title">
-        <header className="ticket-editor-header">
-          <div>
-            <span className="card-eyebrow">ACCOUNTING TICKET</span>
-            <h2 id="ticket-editor-title">TKT-{ticket.ticketTrackingId}</h2>
-            <p>{formatTicketDate(current.ticketDate)} · Job {formatJobNumber(current.jobNumber)}</p>
-          </div>
-
-          <button
-            type="button"
-            className="editor-close-button"
-            onClick={onClose}
-            disabled={saving}
-            aria-label="Close ticket editor"
-          >
-            ×
-          </button>
-        </header>
-
-        <div className="ticket-editor-body">
+    <FloatingEditorShell eyebrow="ACCOUNTING TICKET" title={`TKT-${ticket.ticketTrackingId}`} subtitle={`${formatTicketDate(current.ticketDate)} · Job ${formatJobNumber(current.jobNumber)}`} backLabel="Back to Ticket Confirmation" onClose={onClose} saving={saving} className="bid-log-edit-drawer" scrollSurface>
           {detailLoading ? (
             <div className="ticket-detail-loading">Loading ticket detail and history…</div>
           ) : (
@@ -1494,9 +1435,7 @@ function TicketEditor({ ticket, onClose, onSaved, canEdit }) {
               <span>{friendlyError(error)}</span>
             </div>
           )}
-        </div>
-      </aside>
-    </div>
+    </FloatingEditorShell>
   );
 }
 
@@ -1505,10 +1444,12 @@ function isContractsPath() {
 }
 
 function AccountingWorkspace() {
-  const [workspace, setWorkspace] = useState(() => isContractsPath() ? "contracts" : "tickets");
+  const [workspace, setWorkspace] = useState(() => isContractsPath() ? "contracts" : /^\/accounting\/projects\/?$/.test(window.location.pathname) ? "projects" : "tickets");
 
   function openWorkspace(section) {
-    const path = section === "contracts" ? "/accounting/contracts" : "/accounting";
+    if(contractLocked)return;
+    if(section!=="contracts")setContractTarget(null);
+    const path = section === "contracts" ? "/accounting/contracts" : section === "projects" ? "/accounting/projects" : "/accounting/tickets";
     if (window.location.pathname !== path) {
       window.history.replaceState(window.history.state, "", path);
     }
@@ -1522,6 +1463,11 @@ function AccountingWorkspace() {
   const [themePreference, setThemePreference] = useState(getInitialThemePreference);
   const [authState, setAuthState] = useState({ loading: true, user: null, error: null });
   const accountingProjects = useAccountingProjects(authState.user);
+  const accountingContracts = useAccountingContracts(authState.user,workspace === "contracts");
+  const [contractTarget,setContractTarget]=useState(null);
+  const [contractActivity,setContractActivity]=useState({dirty:false,busy:false});
+  const contractLocked=contractActivity.dirty||contractActivity.busy;
+  const contractAttention=useContractAttention(authState.user);
   const [foundationState, setFoundationState] = useState({ loading: false, result: null, error: null });
   const ticketsLoadedFor = useRef(null);
   const [ticketFilters, setTicketFilters] = useState(getDefaultTicketFilters);
@@ -1534,11 +1480,11 @@ function AccountingWorkspace() {
   const [ticketFiltersVisible, setTicketFiltersVisible] = useState(true);
 
   useEffect(() => {
-    if (!editingTicket && !manualTicketOpen && !projectDirty && !projectBusy) return;
+    if (!editingTicket && !manualTicketOpen && !projectDirty && !projectBusy && !contractLocked) return;
     const warn = event => { event.preventDefault(); event.returnValue = ""; };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [editingTicket, manualTicketOpen, projectDirty, projectBusy]);
+  }, [editingTicket, manualTicketOpen, projectDirty, projectBusy, contractLocked]);
 
   const usageSessionIdRef = useRef(null);
   const lastHumanActivityAtRef = useRef(Date.now());
@@ -1830,7 +1776,7 @@ function AccountingWorkspace() {
   }, [authState.user, workspace]);
 
   useEffect(() => {
-    if (!authState.user) {
+    if (!authState.user || workspace !== "tickets") {
       setTicketFiltersVisible(true);
       return undefined;
     }
@@ -1854,7 +1800,7 @@ function AccountingWorkspace() {
 
     observer.observe(element);
     return () => observer.disconnect();
-  }, [authState.user]);
+  }, [authState.user, workspace]);
 
   useEffect(() => {
     if (!filterDrawerOpen) return undefined;
@@ -2219,7 +2165,7 @@ function AccountingWorkspace() {
       <header className="topbar">
         <div className="brand-area">
           <div className="brand">
-            <RiggsApplicationMenu currentModule="accounting" canViewBidLog={user.canViewBidLog === true} />
+            <RiggsApplicationMenu currentModule="accounting" canViewBidLog={user.canViewBidLog === true} canViewAdministration={user.canViewAdministration === true} />
             <div className="brand-copy">
               <strong>Accounting</strong>
               <span>Riggs Companies</span>
@@ -2227,29 +2173,33 @@ function AccountingWorkspace() {
           </div>
 
           <nav className="app-nav" aria-label="Riggs Accounting modules">
-            <button type="button" className={workspace === "tickets" ? "active" : ""} disabled={projectBusy || projectDirty || !!selectedProject} onClick={() => openWorkspace("tickets")}>Ticket Confirmation</button>
-            <button type="button" className={workspace === "projects" ? "active" : ""} disabled={Boolean(editingTicket || manualTicketOpen)} onClick={() => openWorkspace("projects")}>Projects</button>
-            {user.contractsEnabled === true && <button type="button" className={workspace === "contracts" ? "active" : ""} disabled={Boolean(editingTicket || manualTicketOpen || selectedProject || projectBusy || projectDirty)} onClick={() => openWorkspace("contracts")}>Contracts</button>}
+            <button type="button" className={workspace === "tickets" ? "active" : ""} disabled={contractLocked || projectBusy || projectDirty || !!selectedProject} onClick={() => openWorkspace("tickets")}>Ticket Confirmation</button>
+            <button type="button" className={workspace === "projects" ? "active" : ""} disabled={contractLocked || Boolean(editingTicket || manualTicketOpen)} onClick={() => openWorkspace("projects")}>Projects</button>
+            {user.contractsEnabled === true && <button type="button" className={workspace === "contracts" ? "active" : ""} disabled={contractLocked || Boolean(editingTicket || manualTicketOpen || selectedProject || projectBusy || projectDirty)} onClick={() => openWorkspace("contracts")}>Contracts</button>}
           </nav>
         </div>
 
         <div className="topbar-actions">
+          <RefreshButton label={workspace === "tickets" ? "Refresh tickets" : workspace === "projects" ? "Refresh projects" : "Refresh contracts"} title={null}
+            busy={workspace === "tickets" ? ticketState.loading : workspace === "projects" ? accountingProjects.loading : accountingContracts.loading}
+            disabled={contractLocked || Boolean(editingTicket || manualTicketOpen || selectedProject || projectBusy || projectDirty || (workspace === "contracts" && user.contractsEnabled !== true))}
+            onClick={() => {if(workspace === "tickets")void refreshTickets(ticketFilters);else if(workspace === "projects")void accountingProjects.refresh();else accountingContracts.refresh();}}/>
           <div className="current-user">
             <strong>{user.displayName}</strong>
             <span>Riggs Companies</span>
           </div>
 
-          <AccountingNotificationBell projects={accountingProjects} disabled={Boolean(editingTicket || manualTicketOpen || selectedProject || projectBusy || projectDirty)} onSelect={key=>{openWorkspace("projects");setSelectedProject(key);}} />
+          <AccountingNotificationBell projects={accountingProjects} contracts={contractAttention} onSelectContract={item=>{if(contractLocked)return;setContractTarget(old=>({id:item.contractId,revision:item.revision,sequence:(old?.sequence??0)+1}));openWorkspace("contracts");}} disabled={contractLocked || Boolean(editingTicket || manualTicketOpen || selectedProject || projectBusy || projectDirty)} onSelect={key=>{openWorkspace("projects");setSelectedProject(key);}} />
           <ThemeControl preference={themePreference} onChange={setThemePreference} />
 
-          <button type="button" className="signout-button" disabled={projectBusy||projectDirty} onClick={signOut}>
+          <button type="button" className="signout-button" disabled={contractLocked||projectBusy||projectDirty} onClick={signOut}>
             Sign out
           </button>
         </div>
       </header>
 
       <main className="page-shell">
-        {workspace === "contracts" && user.contractsEnabled !== true ? <section className="panel"><h2>Contracts unavailable</h2><p>Contracts access is disabled for this account.</p></section> : workspace === "contracts" ? <AccountingContracts key={user.eid} /> : workspace === "projects" ? <AccountingProjects projects={accountingProjects} user={user} selected={selectedProject} setSelected={setSelectedProject} onDirty={setProjectDirty} onBusy={setProjectBusy} /> : <>
+        {!accountingSectionAllowed(workspace, user) ? <section className="panel"><h2>Workspace unavailable</h2><p>This workspace is unavailable for your account.</p></section> : workspace === "contracts" ? <AccountingContracts key={user.eid+":"+(contractTarget?.sequence??0)} contracts={accountingContracts} user={user} activity={contractActivity} onActivity={setContractActivity} target={contractTarget} refreshAttention={contractAttention.refresh}/> : workspace === "projects" ? <AccountingProjects projects={accountingProjects} user={user} selected={selectedProject} setSelected={setSelectedProject} onDirty={setProjectDirty} onBusy={setProjectBusy} /> : <>
         <div className="page-heading">
           <div>
             <div className="eyebrow">ACCOUNTING</div>
@@ -2287,7 +2237,7 @@ function AccountingWorkspace() {
             onClick={() => setTicketStatusFilter("PENDING")}
           >
             <span>Pending review</span>
-            <strong>{ticketState.loading ? "—" : ticketCounts.pending}</strong>
+            <strong>{(ticketState.loading || ticketState.error) ? "—" : ticketCounts.pending}</strong>
           </button>
 
           <button
@@ -2297,7 +2247,7 @@ function AccountingWorkspace() {
             onClick={() => setTicketStatusFilter("CONFIRMED_WITH_TICKET")}
           >
             <span>Confirmed with ticket</span>
-            <strong>{ticketState.loading ? "—" : ticketCounts.confirmedWith}</strong>
+            <strong>{(ticketState.loading || ticketState.error) ? "—" : ticketCounts.confirmedWith}</strong>
           </button>
 
           <button
@@ -2307,7 +2257,7 @@ function AccountingWorkspace() {
             onClick={() => setTicketStatusFilter("CONFIRMED_WITHOUT_TICKET")}
           >
             <span>Confirmed without ticket</span>
-            <strong>{ticketState.loading ? "—" : ticketCounts.confirmedWithout}</strong>
+            <strong>{(ticketState.loading || ticketState.error) ? "—" : ticketCounts.confirmedWithout}</strong>
           </button>
 
           <button
@@ -2317,7 +2267,7 @@ function AccountingWorkspace() {
             onClick={() => setTicketStatusFilter("REQUESTED_FROM_FIELD")}
           >
             <span>Requested from field</span>
-            <strong>{ticketState.loading ? "—" : ticketCounts.requested}</strong>
+            <strong>{(ticketState.loading || ticketState.error) ? "—" : ticketCounts.requested}</strong>
           </button>
 
           <button
@@ -2327,7 +2277,7 @@ function AccountingWorkspace() {
             onClick={() => setTicketStatusFilter("WORK_NOT_DONE")}
           >
             <span>Work not done</span>
-            <strong>{ticketState.loading ? "—" : ticketCounts.workNotDone}</strong>
+            <strong>{(ticketState.loading || ticketState.error) ? "—" : ticketCounts.workNotDone}</strong>
           </button>
 
           <button
@@ -2340,7 +2290,7 @@ function AccountingWorkspace() {
             }))}
           >
             <span>No Ordering Center order</span>
-            <strong>{ticketState.loading ? "—" : ticketCounts.noOrder}</strong>
+            <strong>{(ticketState.loading || ticketState.error) ? "—" : ticketCounts.noOrder}</strong>
           </button>
         </section>
 
@@ -2367,18 +2317,10 @@ function AccountingWorkspace() {
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  className="secondary-button ticket-refresh-button"
-                  onClick={() => refreshTickets(ticketFilters)}
-                  disabled={ticketState.loading}
-                >
-                  {ticketState.loading ? "Refreshing…" : "Refresh"}
-                </button>
                 <span className="ticket-count-badge">
                   {ticketState.loading
                     ? "Loading…"
-                    : ticketFilters.status || ticketFilters.source || normalizedTicketSearch
+                    : ticketState.error ? "Unavailable" : ticketFilters.status || ticketFilters.source || normalizedTicketSearch
                       ? `${visibleTickets.length} of ${ticketState.items.length} tickets`
                       : `${ticketState.items.length} tickets`}
                 </span>
@@ -2470,6 +2412,7 @@ function AccountingWorkspace() {
             <TicketTable
               tickets={visibleTickets}
               loading={ticketState.loading}
+              error={ticketState.error}
               canEdit={canEdit}
               onEdit={(ticket) => {
                 setSaveMessage(null);

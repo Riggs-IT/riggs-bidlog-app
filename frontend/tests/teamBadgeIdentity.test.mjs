@@ -67,7 +67,9 @@ test('one authenticated passive directory read serves Projected, Active, Complet
   const pivot = source('ProjectBillingPivot.jsx');
   const completed = source('ProjectAccountability.jsx');
   const active = source('ActiveProjectsWorkspace.jsx');
-  assert.match(hook, /window\.fetch\('\/api\/bid-log\/reference\/pm-badges'/);
+  assert.match(hook, /'\/api\/bid-log\/reference\/pm-badges'/);
+  assert.match(hook, /window\.fetch\(path,/);
+  assert.match(hook, /'\/api\/accounting\/reference\/team-badges'/);
   assert.match(hook, /'X-Riggs-Passive-Read': '1'/);
   assert.match(hook, /return \(\) => controller\.abort\(\)/);
   assert.match(app, /useTeamBadgeDirectory\(user\?\.eid, canViewBidLog\)/);

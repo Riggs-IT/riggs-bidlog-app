@@ -24,3 +24,14 @@ test('single list preserves warning for unrepresented attachments',async()=>{
  assert.equal(hasUnlistedAttachments([meta],[]),true);
  assert.equal(hasUnlistedAttachments([meta],[{...row,state:'REVIEW'}]),true);
 });
+test('numbered documents exact read and write scope',async()=>{
+ const job=7654321;
+ assert.equal(documentPath(job),`/api/project-setups/jis/numbered/${job}/supplier-documents`);
+ assert.deepEqual(validateDocuments({jobListId:job,documents:[row]},job),[row]);
+ assert.throws(()=>validateDocuments({jobListId:job+1,documents:[row]},job));
+ assert.match(downloadPath(job,row),/numbered\/7654321\/supplier-documents\/.*\/download$/);
+ for(const bad of [24,2147005027,0])assert.throws(()=>documentPath(bad));
+ const file={name:'a.pdf',size:20};let calls=0;assert.deepEqual(await uploadDocument(job,category,file,{op,fetcher:async(url,opts)=>{calls++;assert.ok(url.includes('/numbered/'+job+'/'));assert.equal(opts.body,file);return {ok:true,json:async()=>({jobListId:job,document:row})};}}),row);assert.equal(calls,1);
+ await assert.rejects(uploadDocument(job,category,file,{op,fetcher:async()=>({ok:true,json:async()=>({jobListId:job+1,document:row})})}));
+ const {cancelDocument}=await import('../src/supplierDocuments.mjs');assert.equal(await cancelDocument(job,op,{request:async()=>({jobListId:job,operationId:op,result:'CANCELLED'})}),'CANCELLED');await assert.rejects(cancelDocument(job,op,{request:async()=>({jobListId:job+1,operationId:op,result:'CANCELLED'})}));
+});

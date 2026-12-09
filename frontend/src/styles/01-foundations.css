@@ -2131,3 +2131,12 @@ h2 {
 @media (prefers-reduced-motion: reduce) {
   .riggs-app-menu[open] { animation: none; }
 }
+
+/* Shared native workspace navigation; existing theme tokens remain authoritative. */
+.riggs-app-menu-links a strong,
+.riggs-current-workspace strong { display: block; font-size: 16px; font-weight: 600; }
+.riggs-app-menu-links a small,
+.riggs-current-workspace small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; margin-top: 4px; line-height: 1.4; }
+.riggs-current-workspace { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 12px; border-radius: 6px; border: 1px solid var(--border); color: var(--text-strong); background: var(--surface-3); }
+.riggs-current-workspace > span:last-child { color: var(--muted); font-size: 12px; }
+.riggs-workspace-separator { margin-top: 10px; padding: 10px 12px 4px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }

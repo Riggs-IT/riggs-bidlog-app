@@ -41,7 +41,7 @@ class ContractListTests(unittest.TestCase):
                 self.account_role = role
                 me = self.client.get("/api/accounting/me").json()
                 self.assertTrue(me["contractsEnabled"])
-                self.assertFalse(me["projectsEnabled"])
+                self.assertTrue(me["projectsEnabled"])
                 response = self.client.get(URL, headers={"X-Riggs-User-EID": "9999"})
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json(), {"authority": "LEGACY_SNAPSHOT", "items": []})

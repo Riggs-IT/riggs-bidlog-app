@@ -1,0 +1,7 @@
+/* Use the existing Active Projects master-record surface and Completed Billings report.
+   Only Accounting-specific content spacing and wrapping belong here. */
+.riggs-accounting .accounting-report-fields {padding:0;border:0;overflow-wrap:anywhere}
+.riggs-accounting .accounting-report-fields a {color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.riggs-accounting .accounting-report-body .completed-detail-value strong {white-space:normal;overflow-wrap:anywhere}
+.riggs-accounting .accounting-report-note {color:var(--muted);font-size:var(--riggs-list-text-size);line-height:1.5;margin:10px 0 0}
+.riggs-accounting .accounting-number-action {margin-top:18px}

@@ -86,7 +86,10 @@ test('Administration nav respects exact capability and never calls refresh POST'
   const dashboard = readFileSync(new URL('../src/AdministrationDashboard.jsx', import.meta.url), 'utf8');
   const backend = readFileSync(new URL('../../backend/app/main.py', import.meta.url), 'utf8');
   assert.match(app, /const canViewAdministration = user\?\.canViewAdministration === true/);
-  assert.match(app, /\{canViewAdministration && \(/);
+  // Administration now lives in the shared Riggs menu, not a top-level tab.
+  const menu = readFileSync(new URL('../src/RiggsApplicationMenu.jsx', import.meta.url), 'utf8');
+  assert.match(app, /canViewAdministration=\{canViewAdministration\}/);
+  assert.match(menu, /canViewAdministration === true && currentModule !== "administration" && <a href="\/administration"/);
   assert.match(app, /activePage === 'administration'\s*&& canViewAdministration/);
   assert.match(dashboard, /fetch\('\/api\/admin\/overview'/);
   assert.match(dashboard, /method: 'GET'/);

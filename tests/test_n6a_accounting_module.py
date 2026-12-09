@@ -50,11 +50,11 @@ class AccountingModuleTests(unittest.TestCase):
             if req.url.path=='/v1/access/bid-log/accounting/resolve':
                 if self.account_status!=200:return httpx.Response(self.account_status,json={'detail':'accounting_user_not_found'})
                 return httpx.Response(200,json={'eid':self.account_eid,'itUserId':123,'displayName':'Synthetic User','entraObjectId':self.account_oid,'appRole':self.account_role})
-            if req.url.path=='/v1/accounting/tickets':return httpx.Response(200,json=[])
+            if req.url.path in {'/v1/bid-log/accounting/tickets','/v1/accounting/tickets'}:return httpx.Response(200,json=[])
             if req.url.path=='/v1/accounting/tickets/17' and req.method=='PATCH':return httpx.Response(200,json={'ticketTrackingId':17})
             if req.url.path=='/v1/accounting/tickets/sync':return httpx.Response(200,json={'status':'ok'})
-            if req.url.path=='/v1/project-setups/accounting/numbering-review':return httpx.Response(200,json={'items':[],'assignmentEnabled':False,'providerVerifiedNow':False})
-            if req.url.path=='/v1/project-setups/accounting/numbering-status':return httpx.Response(200,json=self.numbering_status)
+            if req.url.path=='/v1/bid-log/accounting/numbering-review':return httpx.Response(200,json={'items':[],'assignmentEnabled':False,'providerVerifiedNow':False})
+            if req.url.path=='/v1/bid-log/accounting/numbering-status':return httpx.Response(200,json=self.numbering_status)
             if req.url.path=='/v1/accounting/usage/heartbeat':return httpx.Response(200,json={'eid':self.account_eid})
             raise AssertionError(f'Unexpected synthetic call {req.method} {req.url.path}')
         upstream=httpx.Client(base_url='https://bridge.example.test',transport=httpx.MockTransport(transport));self.addCleanup(upstream.close)
@@ -80,6 +80,19 @@ class AccountingModuleTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/accounting/tickets').status_code,200)
     def test_dual_access_keeps_roles_independent(self):
         self.bid_access();self.assertTrue(self.client.get('/api/accounting/me').json()['canViewBidLog']);self.assertEqual(self.client.get('/bid-only').json()['appRole'],'OPERATIONS')
+    def test_administration_launcher_permission_is_the_existing_pinned_identity(self):
+        self.account_eid=2021
+        self.cfg.admin_owner_entra_object_id=OID
+        self.session()
+        self.assertFalse(self.client.get('/api/accounting/me').json()['canViewAdministration'])
+        self.bid_access(eid=2021,role='ADMIN')
+        self.assertTrue(self.client.get('/api/accounting/me').json()['canViewAdministration'])
+        self.cfg.admin_owner_entra_object_id=OTHER
+        self.assertFalse(self.client.get('/api/accounting/me').json()['canViewAdministration'])
+        self.cfg.admin_owner_entra_object_id=OID
+        self.bid_access(eid=2021,role='OPERATIONS')
+        self.assertFalse(self.client.get('/api/accounting/me').json()['canViewAdministration'])
+
     def test_bid_only_no_accounting_access(self):
         self.bid_access();self.account_status=404
         self.assertEqual(self.client.get('/api/accounting/tickets').status_code,403);self.assertEqual(self.client.get('/bid-only').status_code,200)
@@ -89,13 +102,18 @@ class AccountingModuleTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(response.json()['contractsEnabled'])
         self.assertEqual([r.url.path for r in self.requests], ['/v1/access/bid-log/accounting/resolve'])
-    def test_missing_accounting_token_and_equal_bid_credentials_fail_closed(self):
-        self.cfg.accounting_data_api_client_token=''
-        self.assertEqual(self.client.get('/api/accounting/tickets').status_code,503)
-        self.assertTrue(all(r.url.path == '/v1/access/bid-log/accounting/resolve' for r in self.requests))
-        self.cfg.accounting_data_api_client_token=self.cfg.data_api_client_token
-        self.assertEqual(self.client.get('/api/accounting/tickets').status_code,503)
-        self.assertTrue(all(r.url.path == '/v1/access/bid-log/accounting/resolve' for r in self.requests))
+    def test_native_ticket_reads_need_no_second_credential_but_writes_still_do(self):
+        self.cfg.accounting_ticket_writes_enabled=True
+        for token in ('',self.cfg.data_api_client_token):
+            self.cfg.accounting_data_api_client_token=token
+            self.assertEqual(self.client.get('/api/accounting/tickets').status_code,200)
+            req=self.requests[-1]
+            self.assertEqual(req.url.path,'/v1/bid-log/accounting/tickets')
+            self.assertEqual(req.headers['X-Riggs-Client-Token'],'test-bid')
+            self.assertEqual(req.headers['X-Riggs-User-EID'],'42')
+            self.assertEqual(req.headers['X-Riggs-Actor-Entra-OID'],OID)
+            self.assertEqual(self.client.patch('/api/accounting/tickets/17',headers=WRITE,json={'ticketStatus':'PENDING','expectedRowVersion':'0000000000000001'}).status_code,503)
+        self.assertFalse(any(x.method=='PATCH' for x in self.requests))
     def test_domain_outage_does_not_clear_bid_cookie(self):
         self.bid_access();self.account_status=503
         self.assertEqual(self.client.get('/api/accounting/tickets').status_code,503);self.assertEqual(self.client.get('/bid-only').status_code,200)
@@ -141,12 +159,12 @@ class AccountingModuleTests(unittest.TestCase):
         self.account_eid=2021;self.session()
         result=self.client.get('/api/accounting/project-numbering/review',params={'proposedJobNumber':'00042'});self.assertEqual(result.status_code,200,result.text);self.assertFalse(result.json()['assignmentEnabled']);self.assertEqual(self.requests[-1].url.params['proposedJobNumber'],'00042')
         self.assertEqual(self.client.post('/api/accounting/project-numbering/assign',headers=WRITE,json={}).status_code,404)
-    def test_numbering_status_accounting_token_actor_and_cache(self):
+    def test_numbering_status_portal_token_actor_and_cache(self):
         self.account_eid=2021;self.session()
         url='/api/accounting/project-numbering/status'
         r=self.client.get(url,headers={'X-Riggs-User-EID':'999','X-Riggs-Client-Token':'browser-token'})
         self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['state'],'ABSENT');self.assertEqual(r.headers['cache-control'],'private, no-store')
-        req=self.requests[-1];self.assertEqual(req.headers['X-Riggs-User-EID'],'2021');self.assertEqual(req.headers['X-Riggs-Client-Token'],'test-account')
+        req=self.requests[-1];self.assertEqual(req.headers['X-Riggs-User-EID'],'2021');self.assertEqual(req.headers['X-Riggs-Client-Token'],'test-bid');self.assertEqual(req.headers['X-Riggs-Actor-Entra-OID'],OID)
         self.assertEqual(self.client.post(url,headers=WRITE,json={}).status_code,405)
     def test_numbering_status_viewer_nonpilot_and_revocation(self):
         url='/api/accounting/project-numbering/status'

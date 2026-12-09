@@ -4590,7 +4590,8 @@ def request_numbered_atomic(*,actor_eid:int,job_id:int,body:dict|None=None,recei
         changed=changed or bool(fields)
     need(r.get('result')==('SQL_SAVED' if changed else 'SQL_NO_CHANGE'))
     core_projection=any(k not in ('plannedStartDate','plannedEndDate','scheduleNotes') for k in r['coreChangedFields'])
-    for key,required in (('cognitoOutboxId',core_projection or bool(r['supplementalChangedFields'])),('sharePointOutboxId',core_projection)):
+    sharepoint_projection=core_projection or bool(set(r['supplementalChangedFields']) & frozenset('bond comments scope ownerName ownerStreetAddress ownerCityStateZip ownerEmail gcPmOffice gcPmMobile gcPmEmail'.split()))
+    for key,required in (('cognitoOutboxId',core_projection or bool(r['supplementalChangedFields'])),('sharePointOutboxId',sharepoint_projection)):
         v=r.get(key);need(isinstance(v,str) and re.fullmatch(r'[1-9][0-9]{0,18}',v) and int(v)<=9223372036854775807 if required else v is None)
     need(r['cognitoOutboxId'] is None or r['cognitoOutboxId']!=r['sharePointOutboxId'])
     return r

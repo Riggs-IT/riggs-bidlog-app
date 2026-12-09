@@ -3,28 +3,23 @@ from __future__ import annotations
 import base64
 import binascii
 from threading import BoundedSemaphore
-from urllib.parse import quote
 from uuid import UUID
 import httpx
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from .auth import CurrentUser
 from .project_setup_reviewers import active_project_editor
 from .project_setup_authoring import _same_origin_write, _respond
 from . import data_api
+from .pdf_delivery import MAX_PDF, PdfDisposition, filename, pdf_response
 
 CATEGORIES=frozenset(('primaryConcreteFiles','secondaryConcreteFiles','primaryAggregateFiles','secondaryAggregateFiles','rebarFiles','siteworkFiles','patchingFiles'))
-MAX_PDF=20*1024*1024
 PILOT=UUID('b83c8aa6-558b-545e-8bf8-7779236745f8')
 SLOTS=BoundedSemaphore(2)
 STATUS_CODES={403:{'project_setup_forbidden'},404:{'project_setup_not_found'},409:{'supplier_document_review_required','project_setup_conflict'},422:{'supplier_document_invalid_request','supplier_document_invalid_pdf','project_setup_invalid_request'},413:{'supplier_document_size_limit'},415:{'supplier_document_pdf_required'},411:{'supplier_document_length_required'},503:{'supplier_document_disabled','supplier_document_busy','supplier_document_unavailable','project_setup_writes_disabled'}}
 
 
-def filename(value):
-    if not isinstance(value,str) or not 5<=len(value)<=180 or not value.lower().endswith('.pdf') or value.strip()!=value or '..' in value or any(c in value for c in '/\\:*?"<>|') or any(ord(c)<32 or ord(c)==127 for c in value):
-        raise ValueError('invalid filename')
-    return value
 
 
 def accepted_filename(requested,actual):
@@ -48,7 +43,25 @@ def scope(sid,op=None):
         raise HTTPException(404,'project_setup_not_found')
 
 
-def path(sid):return f'/v1/project-setups/jis/{sid}/supplier-documents'
+def numbered_scope(job,op=None):
+    if type(job) is not int or not 0<job<=2147483647 or job in (24,2147005027) or (op is not None and (not isinstance(op,UUID) or not op.int)):
+        raise HTTPException(404,'project_setup_not_found')
+
+
+def path(sid):
+    if type(sid) is int:
+        numbered_scope(sid)
+        return f'/v1/project-setups/jis/numbered/{sid}/supplier-documents'
+    return f'/v1/project-setups/jis/{sid}/supplier-documents'
+
+
+def read_scope(sid,op=None):
+    if type(sid) is int:numbered_scope(sid,op)
+    else:scope(sid,op)
+
+
+def subject(sid):
+    return {'jobListId':sid} if type(sid) is int else {'setupId':str(sid)}
 
 
 def response_failure(r):
@@ -70,9 +83,9 @@ def safe_metadata(row):
 
 
 def supplier_request(sid,actor,*,op=None,category=None,name=None,data=None):
-    scope(sid,op)
-    if type(actor) is not int or actor<=0:raise data_api.DataAPIRequestRejected(422,'project_setup_invalid_request')
     is_upload=data is not None
+    read_scope(sid,op)
+    if type(actor) is not int or actor<=0:raise data_api.DataAPIRequestRejected(422,'project_setup_invalid_request')
     if is_upload and (op is None or category not in CATEGORIES or not 0<len(data)<=MAX_PDF):raise data_api.DataAPIRequestRejected(422,'supplier_document_invalid_request')
     headers=data_api._request_headers(include_service_auth=True,actor_eid=actor)
     args={}
@@ -85,34 +98,34 @@ def supplier_request(sid,actor,*,op=None,category=None,name=None,data=None):
         r=data_api._get_http_client().request('POST' if is_upload else 'GET',endpoint,headers=headers,**args)
         response_failure(r)
         body=data_api._json_object(r,operation='Supplier documents')
-        if body.get('setupId')!=str(sid):raise data_api.DataAPIInvalidResponse('Invalid supplier scope')
+        if any(body.get(k)!=v for k,v in subject(sid).items()):raise data_api.DataAPIInvalidResponse('Invalid supplier scope')
         if is_upload:
             row=safe_metadata(body.get('document'))
             if row['operationId']!=str(op) or row['category']!=category or not accepted_filename(name,row['name']) or row['size']!=len(data):raise data_api.DataAPIInvalidResponse('Invalid supplier receipt')
-            return {'setupId':str(sid),'document':row}
+            return {**subject(sid),'document':row}
         rows=body.get('documents')
         if not isinstance(rows,list) or len(rows)>1000:raise data_api.DataAPIInvalidResponse('Invalid supplier list')
         rows=[safe_metadata(row) for row in rows]
         if len({r['operationId'] for r in rows})!=len(rows):raise data_api.DataAPIInvalidResponse('Duplicate supplier receipt')
-        return {'setupId':str(sid),'documents':rows}
+        return {**subject(sid),'documents':rows}
     except httpx.HTTPError:raise data_api.DataAPIUnavailable('Supplier request unverified; do not retry an uncertain upload') from None
 
 
 def supplier_cancel(sid,actor,op):
-    scope(sid,op)
+    read_scope(sid,op)
     if type(actor) is not int or actor<=0:raise data_api.DataAPIRequestRejected(422,'project_setup_invalid_request')
     headers=data_api._request_headers(include_service_auth=True,actor_eid=actor)
     try:
         r=data_api._get_http_client().request('POST',path(sid)+f'/{op}/cancel',headers=headers,json={})
         response_failure(r);body=data_api._json_object(r,operation='Supplier cancellation')
-        if body!={'setupId':str(sid),'operationId':str(op),'result':body.get('result')} or body.get('result') not in ('CANCELLED','TOO_LATE'):
+        if body!={**subject(sid),'operationId':str(op),'result':body.get('result')} or body.get('result') not in ('CANCELLED','TOO_LATE'):
             raise data_api.DataAPIInvalidResponse('Invalid cancellation receipt')
         return body
     except httpx.HTTPError:raise data_api.DataAPIUnavailable('Supplier cancellation unverified') from None
 
 
 def supplier_download(sid,actor,op):
-    scope(sid,op)
+    read_scope(sid,op)
     if type(actor) is not int or actor<=0:raise data_api.DataAPIRequestRejected(422,'project_setup_invalid_request')
     headers=data_api._request_headers(include_service_auth=True,actor_eid=actor)
     headers.update({'Accept':'application/pdf','Accept-Encoding':'identity'})
@@ -175,13 +188,47 @@ def register_supplier_routes(router):
         finally:SLOTS.release()
 
     @router.get('/{setup_id}/supplier-documents/{operation_id}/download')
-    def download(setup_id:UUID,operation_id:UUID,user:CurrentUser=Depends(active_project_editor)):
+    def download(setup_id:UUID,operation_id:UUID,user:CurrentUser=Depends(active_project_editor),disposition:PdfDisposition='attachment'):
         scope(setup_id,operation_id)
         if not SLOTS.acquire(blocking=False):raise HTTPException(503,'supplier_document_busy')
         try:
             data,name=supplier_download(setup_id,user.eid,operation_id)
-            return Response(data,media_type='application/pdf',headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Disposition':"attachment; filename=\"supplier-contract.pdf\"; filename*=UTF-8''"+quote(name,safe='')})
+            return pdf_response(data,name,disposition)
         except data_api.DataAPIRequestRejected as exc:raise HTTPException(exc.status_code,exc.detail) from None
         except data_api.DataAPIInvalidResponse:raise HTTPException(502,'supplier_document_unavailable') from None
         except Exception:raise HTTPException(503,'supplier_document_unavailable') from None
+        finally:SLOTS.release()
+
+    @router.get('/numbered/{job_id}/supplier-documents')
+    def numbered_listing(job_id:int,user:CurrentUser=Depends(active_project_editor)):
+        numbered_scope(job_id)
+        return _respond(lambda:supplier_request(job_id,user.eid))
+
+    @router.get('/numbered/{job_id}/supplier-documents/{operation_id}/download')
+    def numbered_download(job_id:int,operation_id:UUID,user:CurrentUser=Depends(active_project_editor),disposition:PdfDisposition='attachment'):
+        numbered_scope(job_id,operation_id)
+        if not SLOTS.acquire(blocking=False):raise HTTPException(503,'supplier_document_busy')
+        try:
+            data,name=supplier_download(job_id,user.eid,operation_id)
+            return pdf_response(data,name,disposition)
+        except data_api.DataAPIRequestRejected as exc:raise HTTPException(exc.status_code,exc.detail) from None
+        except data_api.DataAPIInvalidResponse:raise HTTPException(502,'supplier_document_unavailable') from None
+        except Exception:raise HTTPException(503,'supplier_document_unavailable') from None
+        finally:SLOTS.release()
+
+    @router.post('/numbered/{job_id}/supplier-documents/{operation_id}/cancel')
+    def numbered_cancel(job_id:int,operation_id:UUID,request:Request,user:CurrentUser=Depends(active_project_editor)):
+        _same_origin_write(request,'application/json');numbered_scope(job_id,operation_id)
+        return _respond(lambda:supplier_cancel(job_id,user.eid,operation_id))
+
+    @router.post('/numbered/{job_id}/supplier-documents/{category}/{operation_id}')
+    async def numbered_upload(job_id:int,category:str,operation_id:UUID,request:Request,user:CurrentUser=Depends(active_project_editor)):
+        _same_origin_write(request,'application/pdf');numbered_scope(job_id,operation_id)
+        if category not in CATEGORIES:raise HTTPException(422,'supplier_document_invalid_request')
+        try:name=decode_name(request.headers.get('X-Riggs-Document-Name'))
+        except ValueError:raise HTTPException(422,'supplier_document_invalid_request') from None
+        if not SLOTS.acquire(blocking=False):raise HTTPException(503,'supplier_document_busy')
+        try:
+            data=await bounded_pdf(request)
+            return await run_in_threadpool(_respond,lambda:supplier_request(job_id,user.eid,op=operation_id,category=category,name=name,data=data))
         finally:SLOTS.release()

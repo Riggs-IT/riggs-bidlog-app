@@ -39,10 +39,12 @@ from .accounting_api import (
     sync_accounting_tickets,
     update_accounting_ticket,
 )
-from .project_numbering_contract import review_allowed
+from .project_numbering_contract import review_allowed, assignment_allowed, NumberingRequest
+from .accounting_api import get_numbering_control, request_numbering
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from . import auth as bid_auth
+from .data_api import DataAPIError as PortalDataAPIError, get_bid_log_pm_badges
 
 settings = get_settings()
 class AccountingValidationRoute(APIRoute):
@@ -93,11 +95,16 @@ def _accounting_delegated_session_for_write(request: Request, current_user: Curr
 @router.get("/me")
 def accounting_me(request: Request, current_user: CurrentUser = Depends(get_current_user)):
     result = current_user.to_public_dict()
-    result["canViewBidLog"] = optional_bid_user(request, current_user) is not None
+    bid_user = optional_bid_user(request, current_user)
+    result["canViewBidLog"] = bid_user is not None
+    result["canViewAdministration"] = bool(bid_user is not None and bid_auth.can_view_administration(
+        bid_user, request.session.get("entra_identity")))
     result["ticketWritesEnabled"] = bool(settings.accounting_ticket_writes_enabled and current_user.app_role in {"ADMIN", "ACCOUNTING"})
     result["numberingReviewEnabled"] = review_allowed(settings, current_user)
+    result["numberingAssignmentEnabled"] = assignment_allowed(settings, current_user)
     result["projectsEnabled"] = projects_allowed(current_user)
     result["contractsEnabled"] = contracts_allowed(current_user)
+    result["contractDocumentsEnabled"] = contract_documents_allowed(current_user)
     result["projectFollowupWritesEnabled"] = project_writes_allowed(current_user)
     result["sessionIdleTimeoutSeconds"] = settings.session_idle_timeout_seconds
     return result
@@ -175,7 +182,7 @@ def accounting_numbering_review(current_user: CurrentUser = Depends(get_current_
     if not _numbering_review_allowed(current_user):
         raise HTTPException(403, 'numbering_review_forbidden')
     try:
-        data=get_numbering_review(actor_eid=current_user.eid,proposed_number=proposed_number)
+        data=get_numbering_review(actor_eid=current_user.eid,actor_oid=current_user.entra_object_id,proposed_number=proposed_number)
         return JSONResponse(data,headers={'Cache-Control':'private, no-store'})
     except DataAPIActorNotAuthorized:
         raise HTTPException(403,'numbering_review_forbidden') from None
@@ -192,7 +199,7 @@ def accounting_numbering_status(current_user: CurrentUser = Depends(get_current_
     if not _numbering_review_allowed(current_user):
         raise HTTPException(403,'numbering_review_forbidden')
     try:
-        return JSONResponse(get_numbering_status(actor_eid=current_user.eid),headers={'Cache-Control':'private, no-store'})
+        return JSONResponse(get_numbering_status(actor_eid=current_user.eid,actor_oid=current_user.entra_object_id),headers={'Cache-Control':'private, no-store'})
     except DataAPIActorNotAuthorized:
         raise HTTPException(403,'numbering_review_forbidden') from None
     except (DataAPIConfigurationError,DataAPIEdgeRejected,DataAPIServiceAuthRejected,DataAPIInvalidResponse,
@@ -397,12 +404,15 @@ def accounting_tickets(
 
     try:
         return get_accounting_tickets(
+            actor_eid=current_user.eid, actor_oid=current_user.entra_object_id,
             from_date=from_date.isoformat() if from_date else None,
             through_date=through_date.isoformat() if through_date else None,
             ticket_status=normalized_status,
             search=normalized_search,
             include_voided=include_voided,
         )
+    except DataAPIActorNotAuthorized:
+        raise HTTPException(403, "accounting_read_forbidden") from None
     except DataAPIEdgeRejected as exc:
         _bridge_unavailable(
             request,
@@ -458,8 +468,11 @@ def accounting_manual_ticket_job_context(
 
     try:
         return get_accounting_manual_ticket_job_context(
+            actor_eid=current_user.eid, actor_oid=current_user.entra_object_id,
             job_number=job_number,
         )
+    except DataAPIActorNotAuthorized:
+        raise HTTPException(403, "accounting_read_forbidden") from None
     except DataAPIManualJobNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -626,8 +639,11 @@ def accounting_ticket_detail(
 
     try:
         return get_accounting_ticket_detail(
+            actor_eid=current_user.eid, actor_oid=current_user.entra_object_id,
             ticket_tracking_id=ticket_tracking_id,
         )
+    except DataAPIActorNotAuthorized:
+        raise HTTPException(403, "accounting_read_forbidden") from None
     except DataAPITicketNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -685,8 +701,11 @@ def accounting_ticket_history(
 
     try:
         return get_accounting_ticket_history(
+            actor_eid=current_user.eid, actor_oid=current_user.entra_object_id,
             ticket_tracking_id=ticket_tracking_id,
         )
+    except DataAPIActorNotAuthorized:
+        raise HTTPException(403, "accounting_read_forbidden") from None
     except DataAPITicketNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -868,14 +887,33 @@ def accounting_read_allowed(user: CurrentUser) -> bool:
     )
 
 def projects_allowed(user):
-    return settings.accounting_projects_enabled and accounting_read_allowed(user)
+    return accounting_read_allowed(user)
 
 def contracts_allowed(user):
     return accounting_read_allowed(user)
 
 
+@router.get("/reference/team-badges")
+def accounting_team_badges(current_user: CurrentUser = Depends(get_current_user)):
+    if not projects_allowed(current_user):
+        raise HTTPException(403, "accounting_read_forbidden")
+    try:
+        payload = get_bid_log_pm_badges()
+        items = payload["items"]
+        # Same exact display-only identity fields used by the shared badge component.
+        # Do not expose upstream employee IDs, contact data, or permissions.
+        display = [{key: row.get(key) for key in ("pm", "pmInitials", "pmHexColor")}
+                   for row in items]
+        return JSONResponse({"items": display}, headers={"Cache-Control": "private, no-store"})
+    except PortalDataAPIError:
+        raise HTTPException(503, "accounting_badges_unavailable") from None
+
+
 def project_writes_allowed(user):
-    return bool(projects_allowed(user) and settings.auth_mode=='entra' and settings.accounting_project_followup_writes_enabled and user.app_role in {'ADMIN','ACCOUNTING'})
+    # Accounting Projects is a read-only directory in this release. Numbering
+    # has its own validated command contract; retention editing is not enabled.
+    return False
+
 
 def _project_result(call):
     try:
@@ -891,16 +929,138 @@ def _project_result(call):
 def accounting_contracts(current_user: CurrentUser = Depends(get_current_user)):
     if not contracts_allowed(current_user):
         raise HTTPException(403, "accounting_contracts_forbidden")
-    return _project_result(lambda: get_accounting_contracts(actor_eid=current_user.eid))
+    def read():
+        if client_edits_allowed(current_user):
+            result = get_accounting_contracts(actor_eid=current_user.eid, include_award_clients=True, include_client_edits=True)
+        elif getattr(settings, "accounting_award_clients_enabled", False) and settings.auth_mode == 'entra' and current_user.eid == 2021:
+            result = get_accounting_contracts(actor_eid=current_user.eid, include_award_clients=True)
+        else:
+            result = get_accounting_contracts(actor_eid=current_user.eid)
+        for row in result['items']:
+            if 'canReview' in row and not contract_review_allowed(current_user):
+                row['canReview'] = False
+            if not client_edits_allowed(current_user):
+                row.pop('canEditClient', None)
+        return result
+    return _project_result(read)
 
 
 @router.get('/projects')
 def accounting_projects(current_user: CurrentUser=Depends(get_current_user)):
     if not projects_allowed(current_user): raise HTTPException(403,'accounting_project_forbidden')
-    return _project_result(lambda:get_accounting_projects(actor_eid=current_user.eid))
+    return _project_result(lambda:get_accounting_projects(actor_eid=current_user.eid,actor_oid=current_user.entra_object_id))
 
 @router.post('/projects/{job_id}/retention-review',dependencies=[Depends(require_origin)])
 def accounting_project_retention_review(job_id:int,body:SaveRetentionReview,current_user:CurrentUser=Depends(get_current_user)):
     if not project_writes_allowed(current_user): raise HTTPException(403,'accounting_project_forbidden')
     if job_id<=0 or job_id==24 or job_id>2147483647: raise HTTPException(404,'accounting_project_not_found')
     return _project_result(lambda:save_accounting_retention_review(actor_eid=current_user.eid,job_id=job_id,body=body))
+
+
+@router.get('/project-numbering/control')
+def accounting_numbering_control(current_user: CurrentUser=Depends(get_current_user)):
+    if not review_allowed(settings,current_user):
+        raise HTTPException(403,'numbering_review_forbidden')
+    try:
+        result=get_numbering_control(actor_eid=current_user.eid)
+        result['assignmentEnabled']=bool(result['assignmentEnabled'] and assignment_allowed(settings,current_user))
+        return JSONResponse(result,headers={'Cache-Control':'private, no-store'})
+    except DataAPIActorNotAuthorized:
+        raise HTTPException(403,'numbering_review_forbidden') from None
+    except (DataAPIConfigurationError,DataAPIEdgeRejected,DataAPIServiceAuthRejected,DataAPIInvalidResponse,DataAPISQLCapacityUnavailable,DataAPISQLUnavailable,DataAPIUnavailable,DataAPIRequestRejected):
+        raise HTTPException(503,'numbering_control_unavailable') from None
+
+
+@router.post('/project-numbering/requests',dependencies=[Depends(require_origin)],status_code=202)
+def accounting_numbering_request(body: NumberingRequest, current_user: CurrentUser=Depends(get_current_user)):
+    if not assignment_allowed(settings,current_user):
+        raise HTTPException(403,'numbering_assignment_disabled')
+    try:
+        return JSONResponse(request_numbering(actor_eid=current_user.eid,body=body),status_code=202,headers={'Cache-Control':'private, no-store'})
+    except DataAPIActorNotAuthorized:
+        raise HTTPException(403,'numbering_review_forbidden') from None
+    except DataAPIRequestRejected as exc:
+        raise HTTPException(exc.status_code if exc.status_code in (409,422) else 503,'numbering_review_required') from None
+    except (DataAPIConfigurationError,DataAPIEdgeRejected,DataAPIServiceAuthRejected,DataAPIInvalidResponse,DataAPISQLCapacityUnavailable,DataAPISQLUnavailable,DataAPIUnavailable):
+        raise HTTPException(503,'numbering_request_read_status') from None
+
+
+from .accounting_api import get_numbering_project_summary
+
+@router.get('/project-numbering/summary')
+def accounting_numbering_summary(current_user: CurrentUser = Depends(get_current_user)):
+    if not _numbering_review_allowed(current_user):
+        raise HTTPException(403,'numbering_review_forbidden')
+    try:
+        data=get_numbering_project_summary(actor_eid=current_user.eid,actor_oid=current_user.entra_object_id)
+        return JSONResponse(data,headers={'Cache-Control':'private, no-store'})
+    except DataAPIActorNotAuthorized:
+        raise HTTPException(403,'numbering_review_forbidden') from None
+    except (DataAPIConfigurationError,DataAPIEdgeRejected,DataAPIServiceAuthRejected,DataAPIInvalidResponse,
+            DataAPISQLCapacityUnavailable,DataAPISQLUnavailable,DataAPIUnavailable,DataAPIRequestRejected):
+        raise HTTPException(503,'numbering_summary_unavailable') from None
+
+
+from .accounting_api import get_contract_review_attention, get_supplier_contract_documents, submit_client_contract_edit, submit_contract_review
+from .accounting_contract_review import SupplierContractReview
+from .accounting_client_contract_edit import ClientContractEdit
+
+def contract_review_allowed(user):
+    return (contracts_allowed(user) and getattr(settings, "accounting_contract_review_writes_enabled", False)
+            and settings.auth_mode == 'entra' and user.eid == 2021
+            and user.app_role in {'ADMIN', 'ACCOUNTING'})
+
+
+@router.post('/contracts/{contract_id}/review', dependencies=[Depends(require_origin)])
+def accounting_contract_review(contract_id: int, body: SupplierContractReview,
+                               current_user: CurrentUser = Depends(get_current_user)):
+    if not contract_review_allowed(current_user):
+        raise HTTPException(403, 'accounting_contract_review_forbidden')
+    if not 0 < contract_id < 2**63:
+        raise HTTPException(422, 'accounting_invalid_request')
+    return _project_result(lambda: submit_contract_review(
+        actor_eid=current_user.eid, contract_id=contract_id, body=body,
+    ))
+
+
+def client_edits_allowed(user):
+    return (contracts_allowed(user) and getattr(settings, "accounting_award_clients_enabled", False)
+            and getattr(settings, "accounting_award_client_edits_enabled", False) and settings.auth_mode == 'entra'
+            and user.eid == 2021 and user.app_role in {'ADMIN', 'ACCOUNTING'})
+
+
+@router.post('/contracts/{contract_id}/client-edit', dependencies=[Depends(require_origin)])
+def accounting_client_contract_edit(contract_id: int, body: ClientContractEdit,
+                                    current_user: CurrentUser = Depends(get_current_user)):
+    if not client_edits_allowed(current_user):
+        raise HTTPException(403, 'accounting_client_contract_edit_forbidden')
+    if not 0 < contract_id < 2**63:
+        raise HTTPException(422, 'accounting_invalid_request')
+    return _project_result(lambda: submit_client_contract_edit(
+        actor_eid=current_user.eid, contract_id=contract_id, body=body,
+    ))
+
+
+def contract_documents_allowed(user):
+    return (contracts_allowed(user) and getattr(settings, "accounting_contract_documents_enabled", False)
+            and settings.auth_mode == 'entra' and user.eid == 2021)
+
+
+@router.get('/contracts/review-attention')
+def accounting_contract_attention(current_user: CurrentUser = Depends(get_current_user)):
+    if not contract_documents_allowed(current_user):
+        raise HTTPException(403, 'accounting_contract_documents_forbidden')
+    return _project_result(lambda: get_contract_review_attention(actor_eid=current_user.eid))
+
+
+@router.get('/contracts/{contract_id}/documents')
+def accounting_contract_documents(contract_id: int,
+                                  expectedRevision: int = Query(ge=1, le=2147483647),
+                                  current_user: CurrentUser = Depends(get_current_user)):
+    if not contract_documents_allowed(current_user):
+        raise HTTPException(403, 'accounting_contract_documents_forbidden')
+    if not 0 < contract_id <= 9007199254740991:
+        raise HTTPException(422, 'accounting_invalid_request')
+    return _project_result(lambda: get_supplier_contract_documents(
+        actor_eid=current_user.eid, contract_id=contract_id, expected_revision=expectedRevision,
+    ))

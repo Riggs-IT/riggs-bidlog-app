@@ -3,9 +3,10 @@ import {useEffect, useState} from 'react';
 const EMPTY = [];
 
 // One passive badge-only read per authenticated App mount. The Data API
-// authorizes this via Bid Log view access, independently of billing access.
-export default function useTeamBadgeDirectory(userKey, enabled) {
-  const key = enabled && userKey != null ? String(userKey) : '';
+// uses the matching domain read authorization, independently of billing access.
+export default function useTeamBadgeDirectory(userKey, enabled, scope = 'bid-log') {
+  const path = scope === 'accounting' ? '/api/accounting/reference/team-badges' : '/api/bid-log/reference/pm-badges';
+  const key = enabled && userKey != null ? `${path}:${userKey}` : '';
   const [snapshot, setSnapshot] = useState({key: '', items: EMPTY});
 
   useEffect(() => {
@@ -17,7 +18,7 @@ export default function useTeamBadgeDirectory(userKey, enabled) {
     const controller = new AbortController();
     async function load() {
       try {
-        const response = await window.fetch('/api/bid-log/reference/pm-badges', {
+        const response = await window.fetch(path, {
           credentials: 'same-origin',
           cache: 'no-store',
           signal: controller.signal,
@@ -37,7 +38,7 @@ export default function useTeamBadgeDirectory(userKey, enabled) {
     }
     void load();
     return () => controller.abort();
-  }, [key]);
+  }, [key, path]);
 
   return snapshot.key === key ? snapshot.items : EMPTY;
 }

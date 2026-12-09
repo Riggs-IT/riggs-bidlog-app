@@ -5,7 +5,7 @@ const APPLICATIONS = Object.freeze([
   Object.freeze({key: 'operations', label: 'Operations', href: 'https://ops.riggscompanies.com/'}),
 ]);
 
-export default function RiggsApplicationMenu({currentModule = "bid-log", canViewBidLog = true}) {
+export default function RiggsApplicationMenu({currentModule = "bid-log", canViewBidLog = true, canViewAdministration = false}) {
   const dialog = useRef(null);
   const opener = useRef(null);
   const id = useId();
@@ -32,13 +32,14 @@ export default function RiggsApplicationMenu({currentModule = "bid-log", canView
       <header className="riggs-app-menu-header">
         <div>
           <h2 id={`${id}-title`}>Riggs Applications</h2>
-          <span>Currently in {currentModule === "accounting" ? "Accounting" : "Bid Log"}</span>
+          <span>Currently in {currentModule === "accounting" ? "Accounting" : currentModule === "administration" ? "Administration" : "Bid Log"}</span>
         </div>
         <button className="riggs-app-menu-close" type="button" aria-label="Close applications" title="Close applications" onClick={close}>×</button>
       </header>
       <nav className="riggs-app-menu-links" aria-label="Riggs applications">
         {canViewBidLog && currentModule !== "bid-log" && <a href="/" onClick={close}><span>Bid Log</span><span aria-hidden="true">›</span></a>}
-        {currentModule === "bid-log" && <a href="/accounting/contracts" onClick={close}><span>Accounting</span><span aria-hidden="true">›</span></a>}
+        {currentModule !== "accounting" && <a href="/accounting/contracts" onClick={close}><span>Accounting</span><span aria-hidden="true">›</span></a>}
+        {canViewAdministration === true && currentModule !== "administration" && <a href="/administration" onClick={close}><span>Administration</span><span aria-hidden="true">›</span></a>}
         {APPLICATIONS.map(app => <a key={app.key} href={app.href}
           title={`Open ${app.label}`} onClick={close}>
           <span>{app.label}</span><span aria-hidden="true">›</span>

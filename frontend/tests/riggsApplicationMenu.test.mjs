@@ -42,6 +42,11 @@ test('Bid Log always opens native Contracts and preserves same-tab navigation', 
   assert.deepEqual(links({canViewAccounting: false, canViewAccountingContracts: true}), [accounting, ops]);
   assert.deepEqual(links({currentModule: 'accounting', canViewBidLog: false}), [ops]);
   assert.deepEqual(links({currentModule: 'accounting', canViewBidLog: true}), [['Bid Log', '/'], ops]);
+  const admin=['Administration','/administration'];
+  assert.deepEqual(links({canViewAdministration:true}), [accounting, admin, ops]);
+  assert.deepEqual(links({canViewAdministration:'true'}), [accounting, ops]);
+  assert.deepEqual(links({currentModule:'accounting',canViewAdministration:true}), [['Bid Log','/'],admin,ops]);
+  assert.deepEqual(links({currentModule:'administration',canViewAdministration:true}), [['Bid Log','/'],accounting,ops]);
 });
 test('native modal, backdrop handling, Escape, close and focus return', () => {
   assert.match(menu, /\.showModal\(\)/);

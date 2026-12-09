@@ -62,7 +62,8 @@ test('Bid Log gets badge colors from an independent authenticated read, never fr
   const main = readSource(new URL('../../backend/app/main.py', import.meta.url), 'utf8');
   const client = readSource(new URL('../../backend/app/data_api.py', import.meta.url), 'utf8');
   const hook = read('useTeamBadgeDirectory.js');
-  assert.match(hook, /fetch\('\/api\/bid-log\/reference\/pm-badges'/);
+  assert.match(hook, /scope === 'accounting' \? '\/api\/accounting\/reference\/team-badges' : '\/api\/bid-log\/reference\/pm-badges'/);
+  assert.match(hook, /window\.fetch\(path,/);
   assert.match(read('App.jsx'), /useTeamBadgeDirectory\(user\?\.eid, canViewBidLog\)/);
   assert.match(workspace, /\[\.\.\.pmDirectory, \.\.\.pmBadgeDirectory\]/);
   assert.match(hook, /console\.warn\('Team badge directory unavailable'/);
