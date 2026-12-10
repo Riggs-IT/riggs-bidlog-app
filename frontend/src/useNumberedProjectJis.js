@@ -4,7 +4,7 @@ import {requestSetup,createSetupOperationId} from './projectSetupAuthoring.mjs';
 import {validateNumberedJisDetail,referenceValue} from './unnumberedProjectEditor.mjs';
 import {acceptNumberedDuration} from './numberedDuration.mjs';
 import {buildNumberedChanges,splitNumberedCore,acceptNumberedCore} from './numberedCore.mjs';
-import {bothOwned,atomicEnabled,atomicCommand,acceptAtomicReceipt,validateAtomicStatus,validateAtomicRefresh,continuationEnabled} from './numberedAtomicSave.mjs';
+import {bothOwned,atomicEnabled,atomicCommand,acceptAtomicReceipt,validateAtomicStatus,validateAtomicRefresh,continuationEnabled,needsAutomaticProjectDetail,acceptAutomaticProjectDetail} from './numberedAtomicSave.mjs';
 import {createRecoveryMarker,readRecoveryMarker,persistRecoveryMarker,clearRecoveryMarker,validateRecoveryStatus,atomicRejection} from './numberedAtomicRecovery.mjs';
 
 export default function useNumberedProjectJis(jobListId,enabled,onSaved){
@@ -12,6 +12,9 @@ export default function useNumberedProjectJis(jobListId,enabled,onSaved){
   const active=useRef(false),saving=useRef(false),uncertain=useRef(null),editEpoch=useRef(0),identity=useRef(null);
   const [receiptMissing,setReceiptMissing]=useState(false),[notice,setNotice]=useState(null);
   const [receiptPending,setReceiptPending]=useState(false);
+  const [detailLoad,setDetailLoad]=useState(null);
+  const detailRef=useRef(null);detailRef.current=detail;
+  const draftRef=useRef(null);draftRef.current={values,epoch:editEpoch.current};
   const path=`/api/project-setups/jis/numbered/${jobListId}`;
   useEffect(()=>{active.current=true;const abort=new AbortController();identity.current=abort;setLoading(true);setError(null);setNotice(null);setReceiptMissing(false);
     async function load(){
@@ -29,7 +32,7 @@ export default function useNumberedProjectJis(jobListId,enabled,onSaved){
             // Receipt is historical; fetch present values, never overlay it.
             const current=validateAtomicRefresh(next,validateNumberedJisDetail(await requestSetup(path,{signal:abort.signal}),jobListId));
             if(abort.signal.aborted)return;
-            clearRecoveryMarker(next,marker);next=current;uncertain.current=null;setReceiptPending(false);setReview(false);setNotice('Previous SQL save confirmed. Current project values loaded.');
+            clearRecoveryMarker(next,marker);next=current;uncertain.current=null;setReceiptPending(false);setReview(false);setNotice('Previous save confirmed. Current project information loaded.');
           }catch(e){if(!abort.signal.aborted)setError('Previous save remains unconfirmed. Check its receipt; no write was resent.');return;}
         }
       }
@@ -37,6 +40,43 @@ export default function useNumberedProjectJis(jobListId,enabled,onSaved){
     }
     load().catch(e=>{if(!abort.signal.aborted){setDetail(null);setError(e.message||'Additional project information unavailable.');}}).finally(()=>{if(!abort.signal.aborted)setLoading(false);});
     return()=>{active.current=false;abort.abort();};},[path,cycle,jobListId]);
+  // Load the supplementary information automatically, without resetting the
+  // form or blocking normal edits. A late response must never replace a
+  // newer save, a changed project, or an unresolved receipt.
+  useEffect(()=>{
+    if(!needsAutomaticProjectDetail(detail,{loading,busy,review,receiptPending,enabled}))return;
+    const abort=new AbortController(),scope=identity.current;
+    let timedOut=false;
+    const current=()=>identity.current===scope&&detailRef.current===detail&&!scope?.signal.aborted&&!saving.current;
+    const timer=setTimeout(()=>{timedOut=true;abort.abort();},25000);
+    setDetailLoad({detail,state:'loading'});
+    async function enrich(){
+      try{
+        const response=await requestSetup(path+'?fresh=true',{signal:abort.signal});
+        if(abort.signal.aborted||!current())return;
+        const next=validateNumberedJisDetail(response,jobListId);
+        let enriched;
+        try{
+          const draft=draftRef.current;
+          // If an edit was queued but not rendered yet, use the conservative
+          // default: all previously editable fields must remain editable.
+          const draftKeys=draft.epoch===editEpoch.current?Object.keys(draft.values).filter(k=>JSON.stringify(draft.values[k])!==JSON.stringify(referenceValue(detail.fields.find(f=>f.key===k)))):undefined;
+          enriched=acceptAutomaticProjectDetail(detail,next,draftKeys);
+        }
+        catch(e){
+          if(current()&&!abort.signal.aborted){setReview(true);setError('Project information changed. Refresh and review before saving. Your unsaved changes are still here.');}
+          return;
+        }
+        if(!current()||abort.signal.aborted)return;
+        if(enriched)setDetail(old=>old===detail?enriched:old);
+        else setDetailLoad({detail,state:'unavailable'});
+      }catch(e){if(current()&&(!abort.signal.aborted||timedOut))setDetailLoad({detail,state:'unavailable'});}
+      finally{clearTimeout(timer);}
+    }
+    void enrich();
+    return()=>{clearTimeout(timer);timedOut=false;abort.abort();};
+  },[detail,loading,busy,review,receiptPending,enabled,path,jobListId,cycle]);
+  const detailsStatus=detail?.providerDetails==='NOT_LOADED'?(detailLoad?.detail===detail?detailLoad.state:'waiting'):'ready';
   const dirty=!!detail&&Object.keys(values).some(k=>JSON.stringify(values[k])!==JSON.stringify(referenceValue(detail.fields.find(f=>f.key===k))));
   useEffect(()=>{if(!dirty&&!review)return;const warn=e=>{e.preventDefault();e.returnValue='';};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);},[dirty,review]);
   const canEdit=enabled&&detail?.writeEnabled===true&&(!bothOwned(detail)||atomicEnabled(detail))&&!loading&&!busy&&!review;
@@ -76,14 +116,14 @@ export default function useNumberedProjectJis(jobListId,enabled,onSaved){
       if(!window.confirm('The original receipt was not found. Dismiss this unresolved operation and review current SQL values? The original write will not be resent.'))return;
       try{clearRecoveryMarker(pending.original,pending.marker);}catch(e){setError('Unable to clear the pending receipt marker.');return;}
     }
-    uncertain.current=null;setReceiptPending(false);setCycle(c=>c+1);
+    uncertain.current=null;setReceiptPending(false);setLoading(true);setCycle(c=>c+1);
   }}
   function confirmAtomic(original,command,body){
     const accepted=acceptAtomicReceipt(original,command,body);
     const pending=uncertain.current;
     if(pending?.marker)clearRecoveryMarker(original,pending.marker);
     uncertain.current=null;
-    if(active.current){setReceiptPending(false);setReceiptMissing(false);setReview(false);setError(null);setNotice(body.result==='SQL_SAVED'?'Saved to SQL.':null);setDetail(accepted);setValues({});Promise.resolve().then(()=>onSaved?.()).catch(()=>{});}
+    if(active.current){setReceiptPending(false);setReceiptMissing(false);setReview(false);setError(null);setNotice(body.result==='SQL_SAVED'?'Changes saved.':null);setDetail(accepted);setValues({});Promise.resolve().then(()=>onSaved?.()).catch(()=>{});}
     return true;
   }
   async function checkReceipt(){
@@ -98,7 +138,7 @@ export default function useNumberedProjectJis(jobListId,enabled,onSaved){
         }
         const next=validateAtomicRefresh(pending.original,validateNumberedJisDetail(await requestSetup(path),jobListId));
         if(identity.current!==operationScope||operationScope?.signal.aborted)return false;
-        clearRecoveryMarker(pending.original,pending.marker);uncertain.current=null;setReceiptPending(false);setReceiptMissing(false);setReview(false);setError(null);setNotice('Previous SQL save confirmed. Current project values loaded.');setDetail(next);setValues({});Promise.resolve().then(()=>onSaved?.()).catch(()=>{});return true;
+        clearRecoveryMarker(pending.original,pending.marker);uncertain.current=null;setReceiptPending(false);setReceiptMissing(false);setReview(false);setError(null);setNotice('Previous save confirmed. Current project information loaded.');setDetail(next);setValues({});Promise.resolve().then(()=>onSaved?.()).catch(()=>{});return true;
       }
       const body=await requestSetup(path+'/atomic/receipt',{method:'POST',body:pending.command});
       if(identity.current!==operationScope||operationScope?.signal.aborted)return false;
@@ -173,5 +213,5 @@ export default function useNumberedProjectJis(jobListId,enabled,onSaved){
     }catch(e){if(active.current){setReview(true);setError(`${providerSaved?'Supplemental fields saved. ':''}${coreAttempted?'Core SQL save not confirmed. ':durationAttempted?'Duration save not confirmed. ':providerSaved?'Remaining core edits were not sent. ':'Supplemental save not verified. '}Reload details before another save. No write was replayed.`);}return false;}
     finally{saving.current=false;if(active.current)setBusy(false);}
   }
-  return {detail,values,loading,error,busy,review,dirty,canEdit,change,changeMany,cancelBuildingEdit,discard,reload,save,receiptPending,checkReceipt,notice};
+  return {detail,values,loading,error,busy,review,dirty,canEdit,change,changeMany,cancelBuildingEdit,discard,reload,save,receiptPending,checkReceipt,notice,detailsStatus};
 }

@@ -22,9 +22,9 @@ function valueText(field,value){
   if(Array.isArray(value))return value.length?value.map(v=>field.kind==='files'?fileLabel(v):field.kind==='rows'?v.name:String(v??'')).join('\n'):(field.kind==='files'?'No file attached':'—');
   return String(value);
 }
-export function Field({field,value,onChange,onCancelBuildings,disabled,compact=false}){
+export function Field({field,value,onChange,onCancelBuildings,disabled,compact=false,unavailableText='Unavailable'}){
   if(!field)return null;
-  if(field.valueAvailable===false)return <ReadField label={field.label} value="Not loaded from legacy system"/>;
+  if(field.valueAvailable===false)return <ReadField label={field.label} value={unavailableText}/>;
   const editable=field.mappedEdit&&['ordinary','later','core','gcRoster','reference'].includes(field.lane);
   const canChange=!disabled&&field.editable;
   if(field.key==='contractFlag')return <ProjectContractType value={value} disabled={!canChange||!editable} onChange={onChange}/>;

@@ -364,7 +364,7 @@ function NumberedProjectEditDrawer({
   const jisFields=new Map((jis.detail?.fields||[]).map(field=>[field.key,field]));
   function jf(key,fallback=null,compact=false){
     const field=jisFields.get(key);
-    return field?<JisField key={key} field={field} compact={compact} value={Object.hasOwn(jis.values,key)?jis.values[key]:referenceValue(field)} onChange={v=>jis.change(field,v)} onCancelBuildings={()=>jis.cancelBuildingEdit(field)} disabled={!jis.canEdit||saving}/>:fallback;
+    return field?<JisField key={key} field={field} unavailableText={['waiting','loading'].includes(jis.detailsStatus)&&!jis.review?'Loading…':'Unavailable'} compact={compact} value={Object.hasOwn(jis.values,key)?jis.values[key]:referenceValue(field)} onChange={v=>jis.change(field,v)} onCancelBuildings={()=>jis.cancelBuildingEdit(field)} disabled={!jis.canEdit||saving}/>:fallback;
   }
   const buildingField=jisFields.get('buildingNames');
   const legacyBuildingRows=cognitoPayload?.generalInformation?.buildingNames;
@@ -419,7 +419,7 @@ function NumberedProjectEditDrawer({
           if(verified)jis.reload();
           return verified;
         }});
-      const labels={metrics:'Project quantities',fields:coreOwned?'SQL and supplemental project information':'Supplemental project information',core:'Core project details'};
+      const labels={metrics:'Project quantities',fields:'Project information',core:'Core project details'};
       const coreState=editor.getSnapshot();
       if(!result.ok)setCombinedNotice({type:'error',message:`${result.saved.length?result.saved.map(k=>labels[k]).join(' and ')+' saved. ':''}${labels[result.failed]} could not be confirmed. Review before saving again. Later lanes were not sent.`});
       else if(result.saved.length)setCombinedNotice({type:'success',message:result.saved.includes('core')&&coreState.notice?.message?coreState.notice.message:'Changes saved.'});
@@ -569,11 +569,11 @@ function NumberedProjectEditDrawer({
               <ActiveProjectSaveReview state={state} editor={editor} />
               {jis.error&&<div className="bid-edit-message error" role="alert">{jis.error} {jis.receiptPending&&<button type="button" className="secondary-button" disabled={saving} onClick={()=>jis.checkReceipt()}>Check save receipt</button>} <button type="button" className="secondary-button" disabled={saving} onClick={()=>{if(!jis.dirty||window.confirm('Discard local project information changes?'))jis.reload();}}>Reload information</button></div>}
               {jis.loading&&<small role="status">Loading editable project information…</small>}
-              {jis.detail?.providerDetails==='NOT_LOADED'&&<small role="status">SQL project values loaded. Legacy-only details and dependent editing require a provider refresh. <button type="button" className="secondary-button" disabled={saving||jis.dirty||jis.receiptPending} onClick={()=>jis.reload()}>Load legacy details</button></small>}
+              {jis.detailsStatus==='unavailable'&&!jis.review&&<small role="status">Some project information is temporarily unavailable. Refresh the project to try again.</small>}
               {jis.notice&&jis.detail?.holdReason!=='SYNC_PENDING'&&<small role="status">{jis.notice}</small>}
-              {jis.detail?.holdReason==='SYNC_PENDING'&&<small role="status">{atomicEnabled(jis.detail)?(jis.canEdit?'Saved to SQL · Syncing to legacy systems. Ordinary fields remain editable; dependent fields are temporarily locked.':'Project information saved to SQL. Compatibility sync pending.'):'Project sync in progress. Refresh when it finishes to edit project information.'}</small>}
+              {jis.detail?.holdReason==='SYNC_PENDING'&&<small role="status">{atomicEnabled(jis.detail)?'Synchronizing project information…':'Project sync in progress. Refresh when it finishes to edit project information.'}</small>}
 
-              {jis.detail?.holdReason==='REFRESH_REQUIRED'&&<small role="status">{atomicEnabled(jis.detail)?'SQL save confirmed. Refreshing current project information; refresh manually if needed.':'SQL changes saved. Refresh project information before another edit.'}</small>}
+              {jis.detail?.holdReason==='REFRESH_REQUIRED'&&<small role="status">{atomicEnabled(jis.detail)?'Changes saved. Refreshing project information…':'Changes saved. Refresh project information before another edit.'}</small>}
               {jis.detail?.holdReason==='OPERATION_REVIEW'&&<small role="status">Project synchronization requires review. Reload after resolution.</small>}
               <ActiveProjectEditorLayout rootRef={sectionsRef}
                 basics={<ActiveProjectSection sectionId="basics" kicker="PROJECT" title="Project basics" className="bid-edit-section" initiallyOpen>

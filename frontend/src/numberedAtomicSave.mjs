@@ -59,3 +59,25 @@ export function validateAtomicRefresh(previous,next){
   require(bothOwned(next)&&previous.jobListId===next.jobListId&&previous.jobNumber===next.jobNumber&&previous.cognitoEntryId===next.cognitoEntryId&&(!previous.atomicActorEid||previous.atomicActorEid===next.atomicActorEid));
   return next;
 }
+
+// An automatic enrichment is not a new save baseline. Keep both accepted
+// business revisions and every authoritative value unchanged, even when the
+// user has started typing during the request. Ordinary saves keep their CAS.
+export function needsAutomaticProjectDetail(detail,{loading=false,busy=false,review=false,receiptPending=false,enabled=true}={}){
+  return atomicEnabled(detail)&&detail.providerDetails==='NOT_LOADED'&&!loading&&!busy&&!review&&!receiptPending&&
+    detail.holdReason!=='OPERATION_REVIEW'&&!(enabled&&['SYNC_PENDING','REFRESH_REQUIRED'].includes(detail.holdReason));
+}
+export function acceptAutomaticProjectDetail(previous,next,draftKeys=previous.fields.filter(f=>f.editable).map(f=>f.key)){
+  validateAtomicRefresh(previous,next);
+  require(atomicEnabled(next)&&previous.atomicActorEid===next.atomicActorEid);
+  for(const lane of ['coreAuthority','supplementalAuthority']){
+    const old=previous[lane],current=next[lane];
+    require(old.revision.toUpperCase()===current.revision.toUpperCase()&&Object.keys(old.values).every(k=>same(old.values[k],current.values[k])));
+  }
+  // Never silently discard a draft because the fresh detail narrowed rights,
+  // closed a lane, or removed an editable field. Require an explicit review.
+  require((!previous.writeEnabled||next.writeEnabled)&&draftKeys.every(key=>next.fields.some(n=>n.key===key&&n.editable)));
+  if(next.providerDetails==='NOT_LOADED')return null; // provider unavailable; no retry loop
+  require(next.providerDetails==='LOADED'&&Number.isSafeInteger(next.entryVersion)&&next.entryVersion>0);
+  return next;
+}
