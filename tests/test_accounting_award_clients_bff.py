@@ -24,7 +24,7 @@ class AccountingAwardClients(unittest.TestCase):
 
     def read(self, *items, path=PATH, included=None):
         if included is None:
-            included = self.cfg.accounting_award_clients_enabled and self.cfg.auth_mode == 'entra' and self.user.eid == 2021
+            included = self.cfg.auth_mode == 'entra' and self.user.eid == 2021
         body = {'authority':'LEGACY_SNAPSHOT','items':list(items)}
         if included:
             body['awardClientsIncluded'] = True
@@ -50,8 +50,9 @@ class AccountingAwardClients(unittest.TestCase):
                 self.assertEqual(req.headers['X-Riggs-User-EID'], '2021')
         self.assertEqual(len(self.requests), 3)
 
-    def test_old_wire_and_feature_off_keep_imported_and_supplier_rows(self):
+    def test_other_authorized_users_keep_existing_legacy_wire(self):
         self.cfg.accounting_award_clients_enabled = False
+        self.user.eid = 42
         imported = client_row(contractId=3, jobNumber='24506',jobListId=93)
         imported.pop('awardClient')
         supplier = client_row(contractId=4, setupId=PILOT, supplierCategory='rebarFiles', supplier='Rebar A',
@@ -63,6 +64,43 @@ class AccountingAwardClients(unittest.TestCase):
         self.assertEqual(dict(self.requests[-1].url.params), {})
         self.assertTrue(all('awardClient' not in r for r in result.json()['items']))
         self.assertEqual(self.read(client_row()).status_code, 503)
+
+    def test_native_reads_need_no_rollout_setting_and_do_not_enable_writes(self):
+        self.cfg.accounting_award_clients_enabled = False
+        self.cfg.accounting_award_client_edits_enabled = False
+        self.cfg.accounting_contract_review_writes_enabled = False
+        from backend.app import accounting_routes as routes
+        for role in ('ADMIN', 'ACCOUNTING', 'VIEWER'):
+            self.user.app_role = role
+            result = self.read(client_row(contractId=526, setupId=PILOT, jobNumber='1202', jobListId=565))
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertTrue(result.json()['awardClientsIncluded'])
+            self.assertEqual(result.json()['items'][0]['contractId'], 526)
+            self.assertNotIn('canEditClient', result.json()['items'][0])
+            self.assertEqual(dict(self.requests[-1].url.params), {'includeAwardClients':'true'})
+            self.assertFalse(routes.client_edits_allowed(self.user))
+            self.assertFalse(routes.contract_review_allowed(self.user))
+        self.user.app_role = 'ADMIN'
+        self.cfg.accounting_award_client_edits_enabled = True
+        self.assertFalse(routes.client_edits_allowed(self.user))
+
+    def test_three_numbered_contracts_are_returned_without_a_read_flag(self):
+        self.cfg.accounting_award_clients_enabled = False
+        self.cfg.accounting_award_client_edits_enabled = False
+        self.cfg.accounting_contract_review_writes_enabled = False
+        suppliers = []
+        for contract_id, name, category in ((524, 'Rock Solid', 'primaryConcreteFiles'),
+                                             (525, 'Cemex', 'secondaryConcreteFiles')):
+            row = client_row(contractId=contract_id, setupId=PILOT, jobNumber='1202', jobListId=565,
+                             contractSide='SUPPLIER', supplier=name, supplierType='Concrete',
+                             supplierCategory=category, vendorMatchState='UNMATCHED',
+                             needsAccountingReview=True, contractStatus='Pending Contracts Review')
+            row.pop('awardClient')
+            suppliers.append(row)
+        result = self.read(*suppliers, client_row(contractId=526, setupId=PILOT, jobNumber='1202', jobListId=565))
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual([r['contractId'] for r in result.json()['items']], [524, 525, 526])
+        self.assertTrue(all(not r.get('canReview') and not r.get('canEditClient') for r in result.json()['items']))
 
     def test_award_scope_never_enables_through_dev_or_other_readers(self):
         for mode, actor, role in [('entra',42,'ACCOUNTING'), ('dev',2021,'ADMIN')]:
@@ -94,8 +132,8 @@ class AccountingAwardClients(unittest.TestCase):
         self.assertEqual(self.read(included=False).status_code, 503)
         self.assertEqual(self.read().json(), {'authority':'LEGACY_SNAPSHOT','awardClientsIncluded':True,'items':[]})
         self.cfg.accounting_award_clients_enabled = False
-        self.assertEqual(self.read(included=True).status_code, 503)
-        self.assertEqual(self.read().json(), {'authority':'LEGACY_SNAPSHOT','items':[]})
+        self.assertEqual(self.read(included=False).status_code, 503)
+        self.assertEqual(self.read().json(), {'authority':'LEGACY_SNAPSHOT','awardClientsIncluded':True,'items':[]})
 
     def test_mixed_list_preserves_imported_rows_and_native_authority(self):
         old = client_row(contractId=17, jobNumber='24506', jobListId=125, contractAmount='200.0000')

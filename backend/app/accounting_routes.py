@@ -932,7 +932,10 @@ def accounting_contracts(current_user: CurrentUser = Depends(get_current_user)):
     def read():
         if client_edits_allowed(current_user):
             result = get_accounting_contracts(actor_eid=current_user.eid, include_award_clients=True, include_client_edits=True)
-        elif getattr(settings, "accounting_award_clients_enabled", False) and settings.auth_mode == 'entra' and current_user.eid == 2021:
+        # Native contract reads are a normal part of Accounting for the enrolled
+        # pilot. Keep the trusted actor scope until the API/SQL reader is generalized.
+        # The existing client-edit gate remains independent and unchanged.
+        elif settings.auth_mode == 'entra' and current_user.eid == 2021:
             result = get_accounting_contracts(actor_eid=current_user.eid, include_award_clients=True)
         else:
             result = get_accounting_contracts(actor_eid=current_user.eid)
