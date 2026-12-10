@@ -1,3 +1,4 @@
+import useStickyTableHeader from '../useStickyTableHeader.js';
 import {accountingSectionAllowed} from '../portalNavigation.mjs';
 import {useContractAttention} from "./ContractDocuments.jsx";
 import {ARIZONA_TIME_ZONE,formatBusinessDate as formatTicketDate,formatArizonaTimestamp as formatDateTime,parseUtcInstant} from "../dateDisplay.mjs";
@@ -677,6 +678,7 @@ const TICKET_SORT_TYPES = {
 };
 
 function TicketTable({ tickets, loading, error, canEdit, onEdit }) {
+  const tableHeaderRef = useStickyTableHeader('accounting');
   const [sortState, setSortState] = useState({
     key: "ticketTrackingId",
     direction: "desc",
@@ -732,7 +734,7 @@ function TicketTable({ tickets, loading, error, canEdit, onEdit }) {
   }
 
   return (
-    <div className="bid-log-table-wrap ticket-table-wrap">
+    <div className="bid-log-table-wrap ticket-table-wrap" ref={tableHeaderRef}>
       <table className="bid-log-table ticket-table">
         <thead>
           <tr>

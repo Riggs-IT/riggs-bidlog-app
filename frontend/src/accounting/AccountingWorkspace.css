@@ -1908,13 +1908,18 @@
 
 :root[data-theme="dark"] .riggs-accounting .primary-button {color:var(--bg)}
 
-/* Same Bid Log list styles and page scrolling for all three Accounting tabs.
-   The horizontal wrapper on narrow screens has no height cap, so only the page
-   scrolls vertically. All record editors use the existing FloatingEditorShell. */
-.riggs-accounting .bid-log-table-wrap {max-height:none;min-height:0;overflow:visible}
+/* All three lists keep page-height scrolling and a horizontal-only viewport.
+   The shared floating header measures the real navigation bottom and mirrors
+   column widths/scrollLeft; do not also pin the original th cells. */
+.riggs-accounting .bid-log-table-wrap {width:100%;max-width:100%;max-height:none;min-height:0;overflow-x:auto;overflow-y:hidden}
 .riggs-accounting :is(.bid-log-list-card,.ticket-workspace-card,.accounting-projects,.contracts-base) {overflow:visible;min-width:0}
 .riggs-accounting :is(.contracts-table,.accounting-project-table,.ticket-table) {font-family:inherit;font-size:var(--riggs-list-text-size);font-weight:400}
 .riggs-accounting :is(.contracts-table,.accounting-project-table,.ticket-table) td {font-size:var(--riggs-list-text-size);font-weight:400;padding:10px;vertical-align:middle}
 .riggs-accounting .bid-log-table :is(.active-project-job-cell > strong,.active-project-name-cell > strong,.active-project-name-line > strong,.ticket-primary-cell > strong,.ticket-id-cell > strong) {font-size:var(--riggs-list-text-size);font-weight:600}
-.riggs-accounting :is(.contracts-table,.accounting-project-table,.ticket-table) thead th {top:68px;z-index:2;font-size:var(--riggs-list-heading-size);font-weight:var(--riggs-list-heading-weight)}
-@media(max-width:1400px){.riggs-accounting .bid-log-table-wrap {max-width:100%;overflow-x:auto;max-height:none}}
+.riggs-accounting :is(.contracts-table,.accounting-project-table,.ticket-table) thead th {font-size:var(--riggs-list-heading-size);font-weight:var(--riggs-list-heading-weight)}
+.riggs-accounting .bid-log-table-wrap :is(.contracts-table,.accounting-project-table,.ticket-table) thead th,
+.accounting-floating-table-header .floating-table-header-table thead th {
+  position:static;top:auto;z-index:auto;
+}
+.accounting-floating-table-header .floating-table-header-table {table-layout:fixed}
+:root[data-theme="dark"] .accounting-floating-table-header .floating-table-header-table th {background:var(--dark-table-head-bg)!important;color:var(--dark-table-head-text)}

@@ -34,7 +34,7 @@ test('all three lists reuse bid-log-table and page-height scrolling',()=>{
   assert.match(contracts,/className="bid-log-table active-project-table contracts-table"/);
   assert.match(projects,/className="bid-log-table active-project-table accounting-project-table"/);
   assert.match(ws,/className="bid-log-table ticket-table"/);
-  assert.match(css,/\.riggs-accounting \.bid-log-table-wrap \{max-height:none;min-height:0;overflow:visible\}/);
+  assert.match(css,/\.riggs-accounting \.bid-log-table-wrap \{width:100%;max-width:100%;max-height:none;min-height:0;overflow-x:auto;overflow-y:hidden\}/);
   assert.doesNotMatch(read('accounting/AccountingProjects.css'),/accounting-project-table-wrap|max-height:min\(70vh/);
   assert.doesNotMatch(read('accounting/AccountingContracts.css'),/contracts-overflow|max-height:min\(70vh/);
   assert.match(css,/font-size:var\(--riggs-list-text-size\);font-weight:400/);

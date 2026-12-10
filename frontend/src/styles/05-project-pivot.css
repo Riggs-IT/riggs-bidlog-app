@@ -890,7 +890,9 @@ tbody td {
    useStickyTableHeader clones it into the floating toolbar and forwards
    clicks back to the real controls. */
 
-.project-pivot-sticky-coverage {
+/* The general source-filter group stylesheet loads later. Scope this rule
+   to the normal toolbar so its specificity keeps the sticky-only copy hidden. */
+.project-pivot-toolbar:not(.floating-table-controls) > .project-pivot-sticky-coverage {
   display: none;
 }
 

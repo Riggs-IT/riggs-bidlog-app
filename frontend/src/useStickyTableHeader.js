@@ -95,6 +95,13 @@ export default function useStickyTableHeader(
       floating.className =
         'floating-table-header';
 
+      // Accounting uses the same floating header, including the measured
+      // navigation offset and scroll position, but keeps its scoped styles.
+      const accounting = Boolean(wrapper.closest('.riggs-accounting'));
+      if (accounting) {
+        floating.classList.add('riggs-accounting', 'accounting-floating-table-header');
+      }
+
       floating.setAttribute(
         'aria-hidden',
         'true',
@@ -845,6 +852,12 @@ export default function useStickyTableHeader(
       resizeObserver.observe(
         table
       );
+
+      if (accounting) {
+        const topbar = wrapper.closest('.riggs-accounting')?.querySelector('.topbar');
+        if (topbar) resizeObserver.observe(topbar);
+        resizeObserver.observe(header);
+      }
 
 
       contentObserver.observe(
