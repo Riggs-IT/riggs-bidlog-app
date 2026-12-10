@@ -51,7 +51,12 @@ export async function readDocuments(row, signal, request=fetch) {
         data.lastReviewedRevision < 2 || data.lastReviewedRevision > data.revision)) ||
       !Array.isArray(data.documents) || !data.documents.length || data.documents.length > 100)
     throw Error('Unexpected contract document receipt.');
+  const operationIds=new Set();
   for (const doc of data.documents) {
+    if (doc?.operationId!==undefined) {
+      if (typeof doc.operationId!=="string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(doc.operationId) || doc.operationId==="00000000-0000-0000-0000-000000000000" || operationIds.has(doc.operationId)) throw Error("Invalid document operation.");
+      operationIds.add(doc.operationId);
+    }
     supplierName(doc?.name);
     if (!positive(doc.sizeBytes) || doc.sizeBytes > MAX_SUPPLIER_PDF || typeof doc.sha256 !== 'string' ||
         doc.sha256.length !== 64 || !/^[0-9a-f]{64}$/.test(doc.sha256) || typeof doc.addedSinceReview !== 'boolean' ||
@@ -59,5 +64,11 @@ export async function readDocuments(row, signal, request=fetch) {
         (!data.needsAccountingReview && doc.addedSinceReview))
       throw Error('Unexpected contract document.');
   }
+  if(operationIds.size && operationIds.size!==data.documents.length)throw Error("Incomplete document identities.");
   return data;
+}
+
+export function contractDownloadHref(row,doc) {
+  if (!nativeSupplier(row) || typeof doc?.operationId!=="string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(doc.operationId) || doc.operationId==="00000000-0000-0000-0000-000000000000") return null;
+  return `/api/accounting/contracts/${row.contractId}/documents/${row.revision}/${doc.operationId}/download`;
 }

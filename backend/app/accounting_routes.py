@@ -931,7 +931,7 @@ def accounting_contracts(current_user: CurrentUser = Depends(get_current_user)):
         raise HTTPException(403, "accounting_contracts_forbidden")
     def read():
         if client_edits_allowed(current_user):
-            result = get_accounting_contracts(actor_eid=current_user.eid, include_award_clients=True, include_client_edits=True)
+            result = get_accounting_contracts(actor_eid=current_user.eid, actor_oid=current_user.entra_object_id, include_award_clients=True, include_client_edits=True)
         # Native contract reads are a normal part of Accounting for the enrolled
         # pilot. Keep the trusted actor scope until the API/SQL reader is generalized.
         # The existing client-edit gate remains independent and unchanged.
@@ -1013,7 +1013,7 @@ from .accounting_contract_review import SupplierContractReview
 from .accounting_client_contract_edit import ClientContractEdit
 
 def contract_review_allowed(user):
-    return (contracts_allowed(user) and getattr(settings, "accounting_contract_review_writes_enabled", False)
+    return (contracts_allowed(user) and getattr(settings, "accounting_contract_documents_enabled", False) and getattr(settings, "accounting_contract_review_writes_enabled", False)
             and settings.auth_mode == 'entra' and user.eid == 2021
             and user.app_role in {'ADMIN', 'ACCOUNTING'})
 
@@ -1026,7 +1026,7 @@ def accounting_contract_review(contract_id: int, body: SupplierContractReview,
     if not 0 < contract_id < 2**63:
         raise HTTPException(422, 'accounting_invalid_request')
     return _project_result(lambda: submit_contract_review(
-        actor_eid=current_user.eid, contract_id=contract_id, body=body,
+        actor_eid=current_user.eid, actor_oid=current_user.entra_object_id, contract_id=contract_id, body=body,
     ))
 
 
@@ -1044,7 +1044,7 @@ def accounting_client_contract_edit(contract_id: int, body: ClientContractEdit,
     if not 0 < contract_id < 2**63:
         raise HTTPException(422, 'accounting_invalid_request')
     return _project_result(lambda: submit_client_contract_edit(
-        actor_eid=current_user.eid, contract_id=contract_id, body=body,
+        actor_eid=current_user.eid, actor_oid=current_user.entra_object_id, contract_id=contract_id, body=body,
     ))
 
 
@@ -1057,7 +1057,7 @@ def contract_documents_allowed(user):
 def accounting_contract_attention(current_user: CurrentUser = Depends(get_current_user)):
     if not contract_documents_allowed(current_user):
         raise HTTPException(403, 'accounting_contract_documents_forbidden')
-    return _project_result(lambda: get_contract_review_attention(actor_eid=current_user.eid))
+    return _project_result(lambda: get_contract_review_attention(actor_eid=current_user.eid, actor_oid=current_user.entra_object_id))
 
 
 @router.get('/contracts/{contract_id}/documents')
@@ -1069,5 +1069,30 @@ def accounting_contract_documents(contract_id: int,
     if not 0 < contract_id <= 9007199254740991:
         raise HTTPException(422, 'accounting_invalid_request')
     return _project_result(lambda: get_supplier_contract_documents(
-        actor_eid=current_user.eid, contract_id=contract_id, expected_revision=expectedRevision,
+        actor_eid=current_user.eid, actor_oid=current_user.entra_object_id, contract_id=contract_id, expected_revision=expectedRevision,
     ))
+
+
+from .accounting_api import _portal_headers
+from .supplier_documents import verified_pdf_download, SLOTS
+from .pdf_delivery import PdfDisposition, pdf_response
+from . import data_api as portal_data_api
+
+@router.get('/contracts/{contract_id}/documents/{expected_revision}/{operation_id}/download')
+def accounting_contract_download(contract_id:int,expected_revision:int,operation_id:UUID,
+                                 current_user:CurrentUser=Depends(get_current_user),disposition:PdfDisposition='attachment'):
+    if not contract_documents_allowed(current_user):raise HTTPException(403,'accounting_contract_documents_forbidden')
+    if not 0<contract_id<=9007199254740991 or not 0<expected_revision<=2147483647 or not operation_id.int:
+        raise HTTPException(422,'accounting_invalid_request')
+    if not SLOTS.acquire(blocking=False):raise HTTPException(503,'supplier_document_busy')
+    try:
+        headers=_portal_headers(current_user.eid,current_user.entra_object_id)
+        path=f'/v1/bid-log/accounting/contracts/{contract_id}/documents/{expected_revision}/{operation_id}/download'
+        data,name=verified_pdf_download(path,headers,accounting=True)
+        return pdf_response(data,name,disposition)
+    except portal_data_api.DataAPIRequestRejected as exc:
+        raise HTTPException(exc.status_code,exc.detail) from None
+    except DataAPIActorNotAuthorized:
+        raise HTTPException(403,'accounting_contract_documents_forbidden') from None
+    except Exception:raise HTTPException(503,'supplier_document_unavailable') from None
+    finally:SLOTS.release()

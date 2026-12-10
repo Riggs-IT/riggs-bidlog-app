@@ -186,6 +186,18 @@ def _request_headers(
     return headers
 
 
+def _portal_headers(actor_eid,actor_oid):
+    if type(actor_eid) is not int or not 0<actor_eid<=2147483647:
+        raise DataAPIConfigurationError('Accounting principal unavailable.')
+    try:
+        oid=str(UUID(actor_oid))
+        headers=shared_transport._request_headers(include_service_auth=True,actor_eid=actor_eid)
+    except (ValueError,TypeError,AttributeError,shared_transport.DataAPIConfigurationError) as exc:
+        raise DataAPIConfigurationError('Portal principal or connection unavailable.') from exc
+    headers['X-Riggs-Actor-Entra-OID']=oid
+    return headers
+
+
 def _portal_read(native_path: str, *, actor_eid: int, actor_oid: str,
                  legacy_path: str | None = None, params=None):
     """Shared portal connection for native Accounting reads.
@@ -195,14 +207,7 @@ def _portal_read(native_path: str, *, actor_eid: int, actor_oid: str,
     missing business record, or failed request is never a fallback signal.
     No mutations are retried through another service identity.
     """
-    if type(actor_eid) is not int or not 0 < actor_eid <= 2147483647:
-        raise DataAPIConfigurationError("Accounting principal unavailable.")
-    try:
-        oid = str(UUID(actor_oid))
-        headers = shared_transport._request_headers(include_service_auth=True, actor_eid=actor_eid)
-    except (ValueError, TypeError, AttributeError, shared_transport.DataAPIConfigurationError) as exc:
-        raise DataAPIConfigurationError("Portal principal or connection unavailable.") from exc
-    headers["X-Riggs-Actor-Entra-OID"] = oid
+    headers=_portal_headers(actor_eid,actor_oid)
     client = _get_http_client()
     response = client.get(native_path, params=params, headers=headers)
     if (legacy_path and settings.auth_mode == "dev" and not settings.is_production_runtime
@@ -1224,19 +1229,12 @@ def get_accounting_contracts(*, actor_eid: int, actor_oid: str | None = None, in
     from .accounting_contracts_contract import ContractsList
     if include_client_edits and not include_award_clients:
         raise DataAPIInvalidResponse('Client edits require award contract scope.')
-    if include_client_edits:
-        # The independently gated, future edit-capability route retains its own
-        # Accounting credential. A permanent read must not depend on it.
-        result = _project_response('GET', '/v1/project-setups/accounting/contracts?includeAwardClients=true&includeClientEdits=true', actor_eid, ContractsList)
-        if result.awardClientsIncluded is not True or result.clientEditsIncluded is not True:
-            raise DataAPIInvalidResponse('Unexpected award contract capabilities.')
-        return result.model_dump(mode='json')
     if include_award_clients:
         if actor_eid != 2021:
             raise DataAPIActorNotAuthorized('Native contract read is restricted to the pilot.')
         try:
             response = _portal_read('/v1/bid-log/accounting/contracts', actor_eid=actor_eid,
-                                    actor_oid=actor_oid, params={'includeAwardClients': 'true'})
+                                    actor_oid=actor_oid, params={'includeAwardClients': 'true', **({'includeClientEdits':'true'} if include_client_edits else {})})
         except httpx.RequestError as exc:
             raise DataAPIUnavailable('Accounting contracts unavailable.') from exc
         if response.status_code == 403 and _response_detail(response) == 'project_setup_forbidden':
@@ -1248,7 +1246,7 @@ def get_accounting_contracts(*, actor_eid: int, actor_oid: str | None = None, in
             result = ContractsList.model_validate(_parse_json_object(response, operation='Accounting contracts'))
         except ValueError as exc:
             raise DataAPIInvalidResponse('Invalid Accounting contracts response.') from exc
-        if result.awardClientsIncluded is not True or result.clientEditsIncluded:
+        if result.awardClientsIncluded is not True or bool(result.clientEditsIncluded)!=include_client_edits:
             raise DataAPIInvalidResponse('Unexpected award contract capabilities.')
         return result.model_dump(mode='json')
 
@@ -1335,12 +1333,30 @@ def get_numbering_project_summary(*, actor_eid: int, actor_oid: str) -> dict:
         raise DataAPIInvalidResponse('Invalid project summary') from exc
 
 
-def submit_contract_review(*, actor_eid, contract_id, body):
+def _native_contract_response(method,path,actor_eid,actor_oid,model,body=None):
+    headers=_portal_headers(actor_eid,actor_oid)
+    try:
+        client=_get_http_client()
+        response=client.get(path,headers=headers) if method=='GET' else client.post(path,headers=headers,json=body)
+    except httpx.RequestError as exc:
+        raise DataAPIUnavailable('Accounting contract request unverified.') from exc
+    if response.status_code==403:
+        raise DataAPIActorNotAuthorized('Accounting contract access denied.')
+    if response.status_code in {404,409,422}:
+        raise DataAPIRequestRejected(response.status_code,'accounting_project_request_rejected')
+    _raise_common_failure(response,operation='Accounting contracts')
+    if response.status_code!=200:raise DataAPIUnavailable('Accounting contracts unavailable.')
+    try:
+        return model.model_validate(_parse_json_object(response,operation='Accounting contracts'))
+    except ValueError as exc:raise DataAPIInvalidResponse('Invalid Accounting contract response.') from exc
+
+
+def submit_contract_review(*, actor_eid, actor_oid, contract_id, body):
     from .accounting_contract_review import SupplierContractReviewReceipt
 
-    receipt = _project_response(
-        'POST', f'/v1/project-setups/accounting/contracts/{contract_id}/review',
-        actor_eid, SupplierContractReviewReceipt, body.model_dump(mode='json', exclude_unset=True),
+    receipt = _native_contract_response(
+        'POST', f'/v1/bid-log/accounting/contracts/{contract_id}/review',
+        actor_eid, actor_oid, SupplierContractReviewReceipt, body.model_dump(mode='json', exclude_unset=True),
     )
     if (receipt.contractId != contract_id or receipt.requestId != body.requestId
             or receipt.revision != body.expectedRevision + 1):
@@ -1348,12 +1364,12 @@ def submit_contract_review(*, actor_eid, contract_id, body):
     return receipt.model_dump(mode='json')
 
 
-def submit_client_contract_edit(*, actor_eid, contract_id, body):
+def submit_client_contract_edit(*, actor_eid, actor_oid, contract_id, body):
     from .accounting_client_contract_edit import ClientContractEditReceipt
 
-    receipt = _project_response(
-        'POST', f'/v1/project-setups/accounting/contracts/{contract_id}/client-edit',
-        actor_eid, ClientContractEditReceipt, body.model_dump(mode='json', exclude_unset=True),
+    receipt = _native_contract_response(
+        'POST', f'/v1/bid-log/accounting/contracts/{contract_id}/client-edit',
+        actor_eid, actor_oid, ClientContractEditReceipt, body.model_dump(mode='json', exclude_unset=True),
     )
     if (receipt.contractId != contract_id or receipt.requestId != body.requestId
             or receipt.revision != body.expectedRevision + 1):
@@ -1361,20 +1377,22 @@ def submit_client_contract_edit(*, actor_eid, contract_id, body):
     return receipt.model_dump(mode='json')
 
 
-def get_contract_review_attention(*, actor_eid):
+def get_contract_review_attention(*, actor_eid, actor_oid):
     from .accounting_contract_attention import ContractReviewAttention
 
-    return _project_response('GET', '/v1/project-setups/accounting/contracts/review-attention',
-                             actor_eid, ContractReviewAttention).model_dump(mode='json')
+    return _native_contract_response('GET', '/v1/bid-log/accounting/contracts/review-attention',
+                             actor_eid, actor_oid, ContractReviewAttention).model_dump(mode='json')
 
 
-def get_supplier_contract_documents(*, actor_eid, contract_id, expected_revision):
+def get_supplier_contract_documents(*, actor_eid, actor_oid, contract_id, expected_revision):
     from .accounting_contract_documents import SupplierContractDocuments
 
-    receipt = _project_response(
-        'GET', f'/v1/project-setups/accounting/contracts/{contract_id}/documents?expectedRevision={expected_revision}',
-        actor_eid, SupplierContractDocuments,
+    receipt = _native_contract_response(
+        'GET', f'/v1/bid-log/accounting/contracts/{contract_id}/documents?expectedRevision={expected_revision}',
+        actor_eid, actor_oid, SupplierContractDocuments,
     )
-    if receipt.contractId != contract_id or receipt.revision != expected_revision:
-        raise DataAPIInvalidResponse('Contract or revision differs from the document request')
+    if (receipt.contractId != contract_id or receipt.revision != expected_revision
+            or any(doc.operationId is None for doc in receipt.documents)
+            or len({doc.operationId for doc in receipt.documents}) != len(receipt.documents)):
+        raise DataAPIInvalidResponse('Contract, revision or document identity differs from the request')
     return receipt.model_dump(mode='json')

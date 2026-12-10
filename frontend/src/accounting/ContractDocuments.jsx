@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {readAttention, readDocuments} from './contractDocuments.mjs';
+import {readAttention, readDocuments, contractDownloadHref} from './contractDocuments.mjs';
 import {PdfFile} from '../PdfFiles.jsx';
 
 export function useContractAttention(user) {
@@ -48,9 +48,9 @@ export default function ContractDocuments({row, onReload, busy}) {
     : !data ? <p role="status">Checking document receipts…</p>
     : <><p className="muted">{data.lastReviewedRevision===null ? 'Awaiting the first Accounting review.' :
       `Last Accounting review at revision ${data.lastReviewedRevision}. ${data.documents.filter(d=>d.addedSinceReview).length} added since then.`}</p>
-      <p className="muted">File viewing requires the Accounting-authorized document reader. Verified metadata is shown below.</p>
+      <p className="muted">Open the verified PDF to review or download the original.</p>
       <ul>{data.documents.map((doc,i)=><li key={i}>
-        <PdfFile name={doc.name} description={`${doc.sizeBytes.toLocaleString()} bytes · Verified receipt`}/>
+        <PdfFile name={doc.name} downloadHref={contractDownloadHref(row,doc)} description={`${doc.sizeBytes.toLocaleString()} bytes · Verified receipt`}/>
         {doc.addedSinceReview && data.lastReviewedRevision!==null && <span className="contract-document-new">Added since review</span>}
         <details><summary>SHA-256 fingerprint</summary><code>{doc.sha256}</code></details>
       </li>)}</ul></>}

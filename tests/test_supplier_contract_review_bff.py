@@ -23,7 +23,7 @@ class ContractReviewRoutes(unittest.TestCase):
         self.user = SimpleNamespace(eid=2021, app_role='ACCOUNTING', entra_object_id='1ab12b64-1375-4b96-aef2-3626b9b04271')
         self.cfg = Settings(_env_file=None, auth_mode='entra', entra_redirect_uri=ORIGIN+'/callback',
                             accounting_projects_enabled=True, accounting_module_enabled=True,
-                            accounting_contracts_enabled=True, accounting_contract_review_writes_enabled=True,
+                            accounting_contracts_enabled=True, accounting_contract_review_writes_enabled=True, accounting_contract_documents_enabled=True,
                             accounting_data_api_client_token='test-accounting',
                             accounting_data_api_cf_access_client_id='test-client',
                             accounting_data_api_cf_access_client_secret='test-only',
@@ -59,10 +59,11 @@ class ContractReviewRoutes(unittest.TestCase):
                 self.assertEqual(response.json(), self.response[1])
                 self.assertIn('no-store', response.headers['Cache-Control'])
                 upstream = self.requests[-1]
-                self.assertEqual(upstream.url.path, '/v1/project-setups/accounting/contracts/875/review')
+                self.assertEqual(upstream.headers['X-Riggs-Actor-Entra-OID'],self.user.entra_object_id)
+                self.assertEqual(upstream.url.path, '/v1/bid-log/accounting/contracts/875/review')
                 self.assertEqual(json.loads(upstream.content), {**BODY, **delta})
                 self.assertEqual(upstream.headers['X-Riggs-User-EID'], '2021')
-                self.assertEqual(upstream.headers['X-Riggs-Client-Token'], 'test-accounting')
+                self.assertEqual(upstream.headers['X-Riggs-Client-Token'], 'test-portal')
 
     def test_viewer_dev_wrong_actor_and_disabled(self):
         for mode, role, actor, enabled in [('entra','VIEWER',2021,True),('dev','ADMIN',2021,True),

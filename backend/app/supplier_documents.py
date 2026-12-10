@@ -128,15 +128,21 @@ def supplier_download(sid,actor,op):
     read_scope(sid,op)
     if type(actor) is not int or actor<=0:raise data_api.DataAPIRequestRejected(422,'project_setup_invalid_request')
     headers=data_api._request_headers(include_service_auth=True,actor_eid=actor)
-    headers.update({'Accept':'application/pdf','Accept-Encoding':'identity'})
+    return verified_pdf_download(path(sid)+f'/{op}/download',headers)
+
+
+def verified_pdf_download(endpoint,headers,*,accounting=False):
+    headers={**headers,'Accept':'application/pdf','Accept-Encoding':'identity'}
     try:
-        with data_api._get_http_client().stream('GET',path(sid)+f'/{op}/download',headers=headers,timeout=httpx.Timeout(90,connect=5)) as r:
+        with data_api._get_http_client().stream('GET',endpoint,headers=headers,timeout=httpx.Timeout(90,connect=5)) as r:
             if r.status_code!=200:
                 # Bounded error body; never relay arbitrary provider/edge content.
                 buf=bytearray()
                 for chunk in r.iter_bytes():
                     if len(buf)+len(chunk)>8192:raise data_api.DataAPIInvalidResponse('Supplier error response too large')
                     buf.extend(chunk)
+                if accounting and r.status_code in (403,404,409,422):
+                    raise data_api.DataAPIRequestRejected(r.status_code,"accounting_document_request_rejected")
                 response_failure(httpx.Response(r.status_code,headers=r.headers,content=bytes(buf)))
             if r.headers.get('Content-Type','').lower().strip()!='application/pdf' or r.headers.get('Content-Encoding','identity').lower()!='identity':raise ValueError()
             size=int(r.headers.get('Content-Length',''))

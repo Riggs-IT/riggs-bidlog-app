@@ -15,7 +15,7 @@ DETAIL = PREFIX+'/17/documents?expectedRevision=3'
 ATTENTION = PREFIX+'/review-attention'
 ITEM = {'contractId':17, 'revision':3, 'jobNumber':None, 'jobName':'Test project', 'supplier':'Supplier A',
         'supplierCategory':'primaryConcreteFiles'}
-DOC = {'name':'Quote.pdf','sizeBytes':173,'sha256':'a'*64,'addedSinceReview':True}
+DOC = {'operationId':'9899ba4f-f64b-47eb-b615-ff75263757f2','name':'Quote.pdf','sizeBytes':173,'sha256':'a'*64,'addedSinceReview':True}
 RESULT = {'contractId':17, 'revision':3, 'lastReviewedRevision':2, 'needsAccountingReview':True,
           'documents':[DOC]}
 
@@ -51,14 +51,15 @@ class SupplierDocumentRoutes(unittest.TestCase):
     def test_attention_and_detail_are_independent_gets(self):
         self.assertEqual(self.client.get(ATTENTION).json(),{'items':[ITEM]})
         self.assertEqual(len(self.requests),1)
-        self.assertEqual(self.requests[0].url.path,'/v1/project-setups/accounting/contracts/review-attention')
+        self.assertEqual(self.requests[0].url.path,'/v1/bid-log/accounting/contracts/review-attention')
         response = self.client.get(DETAIL,headers={'X-Riggs-User-EID':'42','X-Riggs-Client-Token':'untrusted'})
         self.assertEqual(response.json(),RESULT)
         self.assertIn('no-store',response.headers['cache-control'])
-        self.assertEqual(self.requests[1].url.path,'/v1/project-setups/accounting/contracts/17/documents')
+        self.assertEqual(self.requests[1].url.path,'/v1/bid-log/accounting/contracts/17/documents')
         self.assertEqual(dict(self.requests[1].url.params),{'expectedRevision':'3'})
         self.assertEqual(self.requests[1].headers['X-Riggs-User-EID'],'2021')
-        self.assertEqual(self.requests[1].headers['X-Riggs-Client-Token'],'test-accounting')
+        self.assertEqual(self.requests[1].headers['X-Riggs-Client-Token'],'test-portal')
+        self.assertEqual(self.requests[1].headers['X-Riggs-Actor-Entra-OID'],self.user.entra_object_id)
         self.assertTrue(all(req.method=='GET' for req in self.requests))
 
     def test_accounting_viewer_can_read_with_write_disabled(self):

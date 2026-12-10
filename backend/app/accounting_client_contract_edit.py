@@ -24,6 +24,15 @@ class ClientContractChanges(BaseModel):
 
     contractStatus: ClientStatus | None = None
     contractAmount: Amount | None = None
+    retention: Annotated[StrictStr, Field(min_length=1, max_length=100)] | None = None
+
+    @field_validator("retention")
+    @classmethod
+    def retention_text(cls, value):
+        if value is not None and (value.strip()!=value or not value or len(value.encode("utf-16-le"))>200 or any(ord(c)<32 or ord(c)==127 for c in value)):
+            raise ValueError("Enter the retention stated in the agreement, or clear it.")
+        return value
+
     contractStartDate: Day | None = None
     contractReceived: Day | None = None
     contractReviewedByPM: Day | None = None

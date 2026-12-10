@@ -1,7 +1,8 @@
 """Public, read-only metadata for verified PDFs attached to one native supplier contract."""
 from typing import Annotated
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator, model_serializer
 
 
 class SupplierContractDocument(BaseModel):
@@ -11,6 +12,21 @@ class SupplierContractDocument(BaseModel):
     sizeBytes: Annotated[StrictInt, Field(ge=1, le=20 * 1024 * 1024)]
     sha256: Annotated[StrictStr, Field(min_length=64, max_length=64, pattern='^[0-9a-f]{64}$')]
     addedSinceReview: StrictBool
+    operationId: UUID | None = None
+
+    @field_validator('operationId')
+    @classmethod
+    def valid_operation(cls, value):
+        if value is not None and not value.int:
+            raise ValueError('invalid document operation')
+        return value
+
+    @model_serializer(mode='wrap')
+    def wire_fields(self, serialize):
+        result=serialize(self)
+        if self.operationId is None:
+            result.pop('operationId',None)
+        return result
 
     @field_validator('name')
     @classmethod
@@ -32,6 +48,9 @@ class SupplierContractDocuments(BaseModel):
 
     @model_validator(mode='after')
     def review_state(self):
+        identities=[doc.operationId for doc in self.documents if doc.operationId is not None]
+        if identities and (len(identities)!=len(self.documents) or len(set(identities))!=len(identities)):
+            raise ValueError('inconsistent document identities')
         added = sum(doc.addedSinceReview for doc in self.documents)
         if self.lastReviewedRevision is None:
             if not self.needsAccountingReview or added != len(self.documents):

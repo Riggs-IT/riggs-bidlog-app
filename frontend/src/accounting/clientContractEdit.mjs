@@ -28,6 +28,7 @@ function validDate(value) {
 
 function validValue(key, value) {
   if (key === 'contractStatus') return clientStatuses.includes(value);
+  if (key === 'retention') return value === null || (typeof value==='string' && value.length>0 && value.length<=100 && value.trim()===value && !/[\x00-\x1f\x7f]/.test(value));
   if (key === 'contractAmount') return value === null || (typeof value === 'string' && amountPattern.test(value) && !/\s/.test(value));
   return dateFields.has(key) && (value === null || validDate(value));
 }
@@ -46,6 +47,7 @@ export function clientEditRequest(row, edited, requestId) {
   for (const [key, input] of Object.entries(edited)) {
     const value = input === '' ? null : input;
     if (!validValue(key,value)) {
+      if (key === 'retention') throw Error('Enter the retention stated in the agreement, up to 100 characters, or clear it.');
       if (key === 'contractAmount') throw Error('Enter zero or a positive amount with up to 15 whole digits and 4 decimal places.');
       if (dateFields.has(key)) throw Error('Enter a valid date or leave the field blank to clear it.');
       throw Error('Choose a valid client contract status.');

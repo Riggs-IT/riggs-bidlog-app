@@ -81,9 +81,10 @@ export default function ClientContractEdit({row, actorEid, onActivity, onSaved, 
         {clientStatuses.map(status=><option key={status}>{status}</option>)}
       </select></label>
       <label>Agreed contract amount<input inputMode="decimal" value={value('contractAmount')} onChange={e=>change('contractAmount',e.target.value)} /></label>
+      <label>Retention (as stated in agreement)<input maxLength={100} value={value('retention')} onChange={e=>change('retention',e.target.value)} /></label>
       {clientDates.map(([key,label])=><label key={key}>{label}<input type="date" value={value(key)} onChange={e=>change(key,e.target.value)} /></label>)}
     </fieldset>
-    <p className="muted">Clear a recorded amount or date by leaving that field blank.</p>
+    <p className="muted">Clear a recorded amount, retention or date by leaving that field blank.</p>
     {message && <p role="status">{message}</p>}
     {phase === 'reload' ? <button type="button" className="secondary-button" onClick={onReload}>Reload contract</button>
       : <button type="submit" className="primary-button" disabled={phase !== 'ready' || (!dirty && !pending)}>

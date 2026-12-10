@@ -20,16 +20,16 @@ class ClientEditTests(unittest.TestCase):
         return self.client.post(PATH,json=body,headers=kwargs.pop('headers',review.WRITE),**kwargs)
 
     def test_forwards_only_explicit_fields_and_verified_actor(self):
-        for delta in ({'contractAmount':None},{'contractAmount':'0'}, {'contractStatus':'No Contract Required'},
+        for delta in ({'retention':'10%'},{'retention':None},{'contractAmount':None},{'contractAmount':'0'}, {'contractStatus':'No Contract Required'},
                       {'contractStartDate':'2026-12-10','contractReceived':'2026-12-08','contractExecuted':None}):
             with self.subTest(delta=delta):
                 res=self.post(delta,headers={**review.WRITE,'X-Riggs-User-EID':'42'})
                 self.assertEqual(res.status_code,200,res.text)
                 req=self.requests[-1]
-                self.assertEqual(req.url.path,'/v1/project-setups/accounting/contracts/875/client-edit')
+                self.assertEqual(req.url.path,'/v1/bid-log/accounting/contracts/875/client-edit')
                 self.assertEqual(json.loads(req.content)['changes'],delta)
                 self.assertEqual(req.headers['X-Riggs-User-EID'],'2021')
-                self.assertEqual(req.headers['X-Riggs-Client-Token'],'test-accounting')
+                self.assertEqual(req.headers['X-Riggs-Client-Token'],'test-portal')
 
     def test_permissions_and_origin(self):
         for mode,role,eid,enabled in [('dev','ACCOUNTING',2021,True),('entra','VIEWER',2021,True),('entra','ADMIN',10,True),('entra','ADMIN',2021,False)]:
