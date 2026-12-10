@@ -16,3 +16,22 @@
 .n5-document-message{color:var(--muted);overflow-wrap:anywhere}
 @keyframes n5-doc-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.n5-document-spinner{animation:none;border-top-color:var(--accent)}}
+
+/* Compact shared PDF chooser; do not inherit the editor's stretched row buttons. */
+.n5-document-file .n5-pdf-open,.n5-pdf-dialog .n5-pdf-close,.n5-pdf-dialog .n5-pdf-option{
+  box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;
+  flex:0 0 auto;width:auto;min-width:0;min-height:32px;height:auto;padding:6px 12px;margin:0;
+  background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:6px;
+  font:inherit;font-size:12px;font-weight:600;line-height:1.3;white-space:nowrap;text-decoration:none;cursor:pointer;
+}
+.n5-pdf-dialog{box-sizing:border-box;width:min(360px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:auto;padding:18px;margin:auto;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 16px 60px #0006;}
+.n5-pdf-dialog:not([open]){display:none}
+.n5-pdf-dialog::backdrop{background:#0008}
+.n5-pdf-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.n5-pdf-dialog-heading h3{font-size:16px;line-height:1.3;margin:0;color:var(--text-strong)}
+.n5-pdf-dialog .n5-pdf-close{font-size:19px;min-width:30px;min-height:30px;padding:2px 8px;background:transparent}
+.n5-pdf-dialog-name{margin:12px 0 18px;overflow-wrap:anywhere;color:var(--muted);font-size:13px}
+.n5-pdf-options{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.n5-pdf-dialog .n5-pdf-option{min-height:38px;color:var(--text);text-decoration:none}
+.n5-document-file .n5-pdf-open:hover,.n5-pdf-dialog .n5-pdf-option:hover,.n5-pdf-dialog .n5-pdf-close:hover{border-color:var(--muted);background:var(--surface-3);color:var(--text-strong)}
+.n5-document-file .n5-pdf-open:focus-visible,.n5-pdf-dialog :is(.n5-pdf-option,.n5-pdf-close):focus-visible{outline:2px solid var(--accent);outline-offset:2px}

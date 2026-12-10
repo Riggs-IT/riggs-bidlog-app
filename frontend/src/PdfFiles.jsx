@@ -1,17 +1,32 @@
+import {useId,useRef} from 'react';
 import {pdfFileActions} from './pdfFiles.mjs';
+import {modalBackdropProps} from './modalBackdrop.mjs';
 import './PendingSupplierDocuments.css';
 
-// Shared document presentation; no storage lookup or independent viewer permissions.
-// The filename opens the browser's PDF viewer. Download remains a separate action.
+// Shared file actions; preserve the existing authorized, receipt-bound URLs.
 export function PdfFile({name, description, downloadHref=null}) {
   const actions = pdfFileActions(downloadHref);
+  const dialog = useRef(null), trigger = useRef(null), title = useId();
+  function close(){if(dialog.current?.open)dialog.current.close();}
   return <div className="n5-document-file">
     <span className="n5-document-icon" aria-hidden="true">PDF</span>
     <div className="n5-document-description">
-      {actions?<a href={actions.viewHref} target="_blank" rel="noopener noreferrer" title="Open PDF in browser (new tab)">{name}</a>:<span>{name}</span>}
+      <span>{name}</span>
       {description&&<small>{description}</small>}
     </div>
-    {actions&&<a className="secondary-button" href={actions.downloadHref} aria-label={`Download ${name}`}>Download</a>}
+    {actions&&<>
+      <button ref={trigger} type="button" className="n5-pdf-open" aria-haspopup="dialog" aria-label={`Open ${name}`} onClick={()=>dialog.current?.showModal()}>Open</button>
+      <dialog ref={dialog} className="n5-pdf-dialog" aria-labelledby={title} {...modalBackdropProps(close,{native:true})}
+        onClose={()=>trigger.current?.focus()} onCancel={e=>{e.preventDefault();e.stopPropagation();close();}}
+        onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();e.preventDefault();close();}}}>
+        <div className="n5-pdf-dialog-heading"><h3 id={title}>Open document</h3><button type="button" className="n5-pdf-close" onClick={close} aria-label="Close document actions">×</button></div>
+        <p className="n5-pdf-dialog-name">{name}</p>
+        <div className="n5-pdf-options">
+          <a className="n5-pdf-option" href={actions.viewHref} target="_blank" rel="noopener noreferrer" onClick={close}>View</a>
+          <a className="n5-pdf-option" href={actions.downloadHref} download onClick={close}>Download</a>
+        </div>
+      </dialog>
+    </>}
   </div>;
 }
 

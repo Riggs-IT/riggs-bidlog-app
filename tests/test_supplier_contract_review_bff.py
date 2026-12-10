@@ -20,13 +20,14 @@ BODY = dict(requestId='cdd34707-b4ba-4b98-a703-f0a503f5dd9c', expectedRevision=4
 
 class ContractReviewRoutes(unittest.TestCase):
     def setUp(self):
-        self.user = SimpleNamespace(eid=2021, app_role='ACCOUNTING')
+        self.user = SimpleNamespace(eid=2021, app_role='ACCOUNTING', entra_object_id='1ab12b64-1375-4b96-aef2-3626b9b04271')
         self.cfg = Settings(_env_file=None, auth_mode='entra', entra_redirect_uri=ORIGIN+'/callback',
                             accounting_projects_enabled=True, accounting_module_enabled=True,
                             accounting_contracts_enabled=True, accounting_contract_review_writes_enabled=True,
                             accounting_data_api_client_token='test-accounting',
                             accounting_data_api_cf_access_client_id='test-client',
-                            accounting_data_api_cf_access_client_secret='test-only')
+                            accounting_data_api_cf_access_client_secret='test-only',
+                            data_api_client_token='test-portal',data_api_cf_access_client_id='portal-id',data_api_cf_access_client_secret='portal-secret')
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.requests = []
@@ -40,7 +41,7 @@ class ContractReviewRoutes(unittest.TestCase):
         transport = self.stack.enter_context(httpx.Client(base_url='https://api.example.test',
                                                           transport=httpx.MockTransport(handle)))
         self.stack.enter_context(patch.object(api, '_get_http_client', return_value=transport))
-        for module in (api, routes):
+        for module in (api, routes, api.shared_transport):
             self.stack.enter_context(patch.object(module, 'settings', self.cfg))
         app = FastAPI()
         app.include_router(routes.router)

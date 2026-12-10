@@ -1220,16 +1220,35 @@ def save_accounting_retention_review(*,actor_eid,job_id,body):
     return result.model_dump(mode='json')
 
 
-def get_accounting_contracts(*, actor_eid: int, include_award_clients=False, include_client_edits=False) -> dict:
+def get_accounting_contracts(*, actor_eid: int, actor_oid: str | None = None, include_award_clients=False, include_client_edits=False) -> dict:
     from .accounting_contracts_contract import ContractsList
     if include_client_edits and not include_award_clients:
         raise DataAPIInvalidResponse('Client edits require award contract scope.')
+    if include_client_edits:
+        # The independently gated, future edit-capability route retains its own
+        # Accounting credential. A permanent read must not depend on it.
+        result = _project_response('GET', '/v1/project-setups/accounting/contracts?includeAwardClients=true&includeClientEdits=true', actor_eid, ContractsList)
+        if result.awardClientsIncluded is not True or result.clientEditsIncluded is not True:
+            raise DataAPIInvalidResponse('Unexpected award contract capabilities.')
+        return result.model_dump(mode='json')
     if include_award_clients:
-        path = '/v1/project-setups/accounting/contracts?includeAwardClients=true'
-        if include_client_edits:
-            path += '&includeClientEdits=true'
-        result = _project_response('GET', path, actor_eid, ContractsList)
-        if result.awardClientsIncluded is not True or result.clientEditsIncluded != include_client_edits:
+        if actor_eid != 2021:
+            raise DataAPIActorNotAuthorized('Native contract read is restricted to the pilot.')
+        try:
+            response = _portal_read('/v1/bid-log/accounting/contracts', actor_eid=actor_eid,
+                                    actor_oid=actor_oid, params={'includeAwardClients': 'true'})
+        except httpx.RequestError as exc:
+            raise DataAPIUnavailable('Accounting contracts unavailable.') from exc
+        if response.status_code == 403 and _response_detail(response) == 'project_setup_forbidden':
+            raise DataAPIActorNotAuthorized('Accounting contract access denied.')
+        _raise_common_failure(response, operation='Accounting contracts')
+        if response.status_code != 200:
+            raise DataAPIUnavailable('Accounting contracts unavailable.')
+        try:
+            result = ContractsList.model_validate(_parse_json_object(response, operation='Accounting contracts'))
+        except ValueError as exc:
+            raise DataAPIInvalidResponse('Invalid Accounting contracts response.') from exc
+        if result.awardClientsIncluded is not True or result.clientEditsIncluded:
             raise DataAPIInvalidResponse('Unexpected award contract capabilities.')
         return result.model_dump(mode='json')
 

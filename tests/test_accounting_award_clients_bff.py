@@ -24,7 +24,7 @@ class AccountingAwardClients(unittest.TestCase):
 
     def read(self, *items, path=PATH, included=None):
         if included is None:
-            included = self.cfg.auth_mode == 'entra' and self.user.eid == 2021
+            included = self.user.eid == 2021 and (self.cfg.auth_mode == 'entra' or (self.cfg.auth_mode == 'dev' and self.cfg.accounting_projects_dev_read_enabled))
         body = {'authority':'LEGACY_SNAPSHOT','items':list(items)}
         if included:
             body['awardClientsIncluded'] = True
@@ -48,6 +48,9 @@ class AccountingAwardClients(unittest.TestCase):
                 req = self.requests[-1]
                 self.assertEqual((req.method, dict(req.url.params)), ('GET', {'includeAwardClients':'true'}))
                 self.assertEqual(req.headers['X-Riggs-User-EID'], '2021')
+                self.assertEqual(req.url.path, '/v1/bid-log/accounting/contracts')
+                self.assertEqual(req.headers['X-Riggs-Client-Token'], 'test-portal')
+                self.assertEqual(req.headers['X-Riggs-Actor-Entra-OID'], self.user.entra_object_id)
         self.assertEqual(len(self.requests), 3)
 
     def test_other_authorized_users_keep_existing_legacy_wire(self):
@@ -69,6 +72,9 @@ class AccountingAwardClients(unittest.TestCase):
         self.cfg.accounting_award_clients_enabled = False
         self.cfg.accounting_award_client_edits_enabled = False
         self.cfg.accounting_contract_review_writes_enabled = False
+        self.cfg.accounting_data_api_client_token = ''
+        self.cfg.accounting_data_api_cf_access_client_id = ''
+        self.cfg.accounting_data_api_cf_access_client_secret = ''
         from backend.app import accounting_routes as routes
         for role in ('ADMIN', 'ACCOUNTING', 'VIEWER'):
             self.user.app_role = role
@@ -102,16 +108,22 @@ class AccountingAwardClients(unittest.TestCase):
         self.assertEqual([r['contractId'] for r in result.json()['items']], [524, 525, 526])
         self.assertTrue(all(not r.get('canReview') and not r.get('canEditClient') for r in result.json()['items']))
 
-    def test_award_scope_never_enables_through_dev_or_other_readers(self):
-        for mode, actor, role in [('entra',42,'ACCOUNTING'), ('dev',2021,'ADMIN')]:
-            self.cfg.auth_mode, self.user.eid, self.user.app_role = mode, actor, role
-            self.cfg.accounting_projects_dev_read_enabled = True
-            result = self.read()
-            self.assertEqual(result.status_code, 200, result.text)
-            self.assertEqual(dict(self.requests[-1].url.params), {})
-        self.user.app_role = 'OPERATIONS'
-        self.assertEqual(self.read().status_code, 403)
-        self.assertEqual(len(self.requests), 2)
+    def test_award_scope_is_exact_pilot_and_existing_local_preview_only(self):
+        self.user.eid=42
+        self.assertEqual(self.read().status_code,200)
+        self.assertEqual(dict(self.requests[-1].url.params),{})
+        self.cfg.auth_mode='dev'; self.user.eid=2021; self.user.app_role='ADMIN'
+        self.cfg.accounting_projects_dev_read_enabled=True
+        result=self.read(client_row(contractId=526,setupId=PILOT,jobNumber='1202',jobListId=565))
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertEqual(dict(self.requests[-1].url.params),{'includeAwardClients':'true'})
+        self.cfg.accounting_projects_dev_read_enabled=False
+        self.assertEqual(self.read().status_code,403)
+        self.cfg.accounting_projects_dev_read_enabled=True; self.cfg.app_env='production'
+        self.assertEqual(self.read().status_code,403)
+        self.cfg.app_env='development'; self.user.app_role='OPERATIONS'
+        self.assertEqual(self.read().status_code,403)
+        self.assertEqual(len(self.requests),2)
 
     def test_invalid_joins_and_supplier_capabilities_fail_closed(self):
         for delta in ({'setupId':None,'jobListId':3,'jobNumber':'1202'},

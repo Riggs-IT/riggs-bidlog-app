@@ -24,7 +24,7 @@ class SupplierDocumentRoutes(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        self.user = SimpleNamespace(eid=2021, app_role='ACCOUNTING')
+        self.user = SimpleNamespace(eid=2021, app_role='ACCOUNTING', entra_object_id='1ab12b64-1375-4b96-aef2-3626b9b04271')
         self.cfg = Settings(_env_file=None, auth_mode='entra',accounting_projects_enabled=True,
                             accounting_contracts_enabled=True, accounting_module_enabled=True,
                             accounting_contract_documents_enabled=True,accounting_data_api_client_token='test-accounting',

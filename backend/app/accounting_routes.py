@@ -935,8 +935,12 @@ def accounting_contracts(current_user: CurrentUser = Depends(get_current_user)):
         # Native contract reads are a normal part of Accounting for the enrolled
         # pilot. Keep the trusted actor scope until the API/SQL reader is generalized.
         # The existing client-edit gate remains independent and unchanged.
-        elif settings.auth_mode == 'entra' and current_user.eid == 2021:
-            result = get_accounting_contracts(actor_eid=current_user.eid, include_award_clients=True)
+        elif current_user.eid == 2021:
+            # contracts_allowed already enforces Entra or the existing local-only
+            # development read boundary; the Bridge resolves this same trusted OID.
+            result = get_accounting_contracts(actor_eid=current_user.eid,
+                                             actor_oid=current_user.entra_object_id,
+                                             include_award_clients=True)
         else:
             result = get_accounting_contracts(actor_eid=current_user.eid)
         for row in result['items']:
